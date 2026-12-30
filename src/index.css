@@ -261,6 +261,9 @@ table.data th {
   border-bottom: 2px solid var(--border);
 }
 
+table.data th .opt { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.required { color: var(--red); }
+
 table.data td {
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
@@ -419,6 +422,7 @@ details.bench-details summary {
 }
 .bench-columns { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 16px; }
 .bench { margin-bottom: 8px; }
+.column-name { margin-bottom: 4px; font-size: 0.8rem; font-weight: 700; text-align: center; }
 .bench-no { font-size: 0.72rem; font-weight: 700; color: var(--muted); }
 .bench-seats {
   display: grid;

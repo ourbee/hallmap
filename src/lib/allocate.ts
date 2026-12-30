@@ -161,13 +161,18 @@ export function buildBenchPlan(plan: RoomPlan, room: Room, mode: BenchMode): Ben
   // Interleave: take the subjects one after another, biggest first, and give
   // every bench its first student before any bench gets its second. A subject
   // then shares a bench with itself only if it has more students than there are
-  // benches. Uses no more benches than that takes.
-  const queue = [...plan.groups]
-    .sort((a, b) => b.rolls.length - a.rolls.length)
-    .flatMap((g) => g.rolls.map((roll) => ({ roll, subjectCode: g.subjectCode })));
+  // benches. Two sheets with one code (B.A. and B.Sc.) count as one subject and
+  // have to follow each other for that to hold.
   const perSubject = new Map<string, number>();
-  for (const s of queue) perSubject.set(s.subjectCode, (perSubject.get(s.subjectCode) ?? 0) + 1);
-  const used = Math.min(benchCount, Math.max(Math.ceil(queue.length / seatsPerBench), ...perSubject.values(), 1));
+  for (const g of plan.groups) perSubject.set(g.subjectCode, (perSubject.get(g.subjectCode) ?? 0) + g.rolls.length);
+  const queue = [...perSubject]
+    .sort(([, a], [, b]) => b - a)
+    .flatMap(([code]) => plan.groups.filter((g) => g.subjectCode === code))
+    .flatMap((g) => g.rolls.map((roll) => ({ roll, subjectCode: g.subjectCode })));
+  // Use enough benches, while there are any, for an empty seat between
+  // neighbours: two students on a bench for three, three on a bench for five.
+  const spaced = Math.ceil(seatsPerBench / 2);
+  const used = Math.min(benchCount, Math.max(Math.ceil(queue.length / spaced), ...perSubject.values(), 1));
   const benches: BenchPlan = Array.from({ length: benchCount }, () => []);
   const seated = queue.slice(0, used * seatsPerBench);
   seated.forEach((s, i) => benches[i % used].push(s));

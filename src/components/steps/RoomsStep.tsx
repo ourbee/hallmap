@@ -59,7 +59,7 @@ export function RoomsStep() {
     <div className="card">
       <h2>Rooms</h2>
       <p className="hint">
-        One row per room. Fill in the benches only if you also want a plan of who sits on which bench.
+        One row per room. Columns marked <span className="required">*</span> must be filled in. Fill in the benches only if you also want a plan of who sits on which bench.
         Add the bench columns to have that plan drawn as a picture of the room.
       </p>
 
@@ -116,12 +116,22 @@ export function RoomsStep() {
       <table className="data">
         <thead>
           <tr>
-            <th>Room No.</th>
-            <th>Capacity</th>
+            <th>
+              Room No. <span className="required">*</span>
+            </th>
+            <th>
+              Capacity <span className="required">*</span>
+            </th>
             <th>Building / Floor</th>
-            <th>Benches</th>
-            <th>Seats per bench</th>
-            <th title="How many columns the benches stand in, facing the board">Bench columns</th>
+            <th>
+              Benches <span className="opt">(optional)</span>
+            </th>
+            <th>
+              Seats per bench <span className="opt">(optional)</span>
+            </th>
+            <th title="How many columns the benches stand in, facing the board">
+              Bench columns <span className="opt">(optional)</span>
+            </th>
             <th>Available</th>
             <th />
           </tr>
@@ -130,11 +140,12 @@ export function RoomsStep() {
           {state.rooms.map((r) => (
             <tr key={r.id}>
               <td style={{ width: 110 }}>
-                <input type="text" value={r.number} onChange={(e) => setRoom(r.id, { number: e.target.value })} />
+                <input type="text" required value={r.number} onChange={(e) => setRoom(r.id, { number: e.target.value })} />
               </td>
               <td style={{ width: 100 }}>
                 <input
                   type="number"
+                  required
                   min={0}
                   value={r.capacity || ''}
                   onChange={(e) => setRoom(r.id, { capacity: parseInt(e.target.value, 10) || 0 })}

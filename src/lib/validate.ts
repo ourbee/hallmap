@@ -109,6 +109,13 @@ export function validateRooms(rooms: Room[]): Warning[] {
   }
   const unnamed = rooms.filter((r) => r.active && !r.number.trim() && r.capacity > 0).length;
   if (unnamed > 0) warnings.push({ level: 'error', message: `${unnamed} available room(s) have no room number.` });
+  const noCapacity = rooms.filter((r) => r.active && r.number.trim() && r.capacity <= 0);
+  if (noCapacity.length > 0) {
+    warnings.push({
+      level: 'warn',
+      message: `Room ${noCapacity.map((r) => r.number).join(', ')}: fill in the capacity. Nobody is seated there without it.`,
+    });
+  }
   const half = rooms.filter((r) => r.active && r.bench && benchSeats(r) === null);
   if (half.length > 0) {
     warnings.push({

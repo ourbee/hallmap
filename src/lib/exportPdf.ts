@@ -8,7 +8,9 @@ import {
   BENCH_GAP,
   BENCH_LABEL_H,
   COLUMN_GAP,
+  COLUMN_LABEL_H,
   LAYOUT_MARGIN,
+  columnLetter,
   fitLayout,
   layoutPages,
   seatRollLines,
@@ -165,7 +167,7 @@ function seatingRows(doc: jsPDF, m: SheetModel, scale: number): Row[] {
   return rows;
 }
 
-// One page of the room: names, the room line, the blackboard and the benches.
+// One page of the room: names, the room line, the whiteboard and the benches.
 function drawRoomPage(doc: jsPDF, m: SheetModel, layout: BenchLayout, fit: LayoutFit, continued: boolean): void {
   const { pageW, pageH, seatW } = fit;
   const width = pageW - 2 * LAYOUT_MARGIN;
@@ -196,12 +198,18 @@ function drawRoomPage(doc: jsPDF, m: SheetModel, layout: BenchLayout, fit: Layou
     doc.setLineWidth(0.5);
     doc.rect(pageW / 2 - width / 5, y, (width * 2) / 5, 6);
     doc.setFontSize(9);
-    doc.text('BLACKBOARD', pageW / 2, y + 4.1, { align: 'center' });
+    doc.text('WHITEBOARD', pageW / 2, y + 4.1, { align: 'center' });
     y += 9;
   }
 
   const benchW = seatW * layout[0][0].seats.length;
   const x0 = (pageW - layout.length * benchW - (layout.length - 1) * COLUMN_GAP) / 2;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  layout.forEach((_, c) =>
+    doc.text(`Column ${columnLetter(c)}`, x0 + c * (benchW + COLUMN_GAP) + benchW / 2, y + 2.6, { align: 'center' }),
+  );
+  y += COLUMN_LABEL_H;
   // A long name above may have taken more than the usual space
   const rowH = Math.min(fit.rowH, (pageH - LAYOUT_MARGIN - y) / layout[0].length);
   const boxH = rowH - BENCH_LABEL_H - BENCH_GAP;
@@ -214,7 +222,7 @@ function drawRoomPage(doc: jsPDF, m: SheetModel, layout: BenchLayout, fit: Layou
       const top = y + row * rowH + BENCH_LABEL_H;
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
-      doc.text(`Bench ${bench.no}`, x, top - 0.9);
+      doc.text(bench.name, x, top - 0.9);
       bench.seats.forEach((s, i) => {
         const sx = x + i * seatW;
         doc.setLineWidth(0.2);

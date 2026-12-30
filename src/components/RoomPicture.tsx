@@ -4,6 +4,7 @@
  */
 
 import type { CSSProperties } from 'react';
+import { columnLetter } from '../lib/benchLayout';
 import type { BenchLayout } from '../lib/benchLayout';
 
 // The room facing the board, with the student on every seat. Give the subjects
@@ -14,13 +15,14 @@ export function RoomPicture({ layout, subjects }: { layout: BenchLayout; subject
   return (
     <div className="room-picture">
       <div style={{ minWidth: layout.length * (seats * 62 + 16) }}>
-        <div className="board">BLACKBOARD</div>
+        <div className="board">WHITEBOARD</div>
         <div className="bench-columns" style={{ '--columns': layout.length, '--seats': seats } as CSSProperties}>
           {layout.map((column, c) => (
             <div key={c}>
+              <div className="column-name">Column {columnLetter(c)}</div>
               {column.map((bench) => (
-                <div key={bench.no} className="bench">
-                  <div className="bench-no">Bench {bench.no}</div>
+                <div key={bench.name} className="bench">
+                  <div className="bench-no">{bench.name}</div>
                   <div className="bench-seats">
                     {bench.seats.map((s, i) =>
                       s ? (

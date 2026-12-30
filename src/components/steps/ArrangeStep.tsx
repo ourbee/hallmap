@@ -143,7 +143,7 @@ export function ArrangeStep() {
                 title={
                   m === 'sequential'
                     ? 'Fill benches in roll order, keeping subjects together'
-                    : 'Neighbours sit for different papers; seats are left empty where there is room'
+                    : 'Neighbours sit for different papers, with an empty seat between them where there is room'
                 }
               >
                 {m === 'sequential' ? 'Keep subjects together' : 'Mix subjects'}

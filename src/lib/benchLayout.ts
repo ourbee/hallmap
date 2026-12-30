@@ -7,7 +7,7 @@ import type { BenchPlan, BenchSeat, Room } from '../types';
 import { splitRoll } from './rollFormat';
 
 export interface PlacedBench {
-  no: number;
+  name: string; // column letter and place from the front, e.g. "B3"
   seats: (BenchSeat | null)[]; // one entry per seat, null where nobody sits
 }
 
@@ -15,26 +15,43 @@ export interface PlacedBench {
 // benches from the front to the back.
 export type BenchLayout = PlacedBench[][];
 
-// Bench 1 is at the front left. Numbers run to the back of a column and start
-// again at the front of the next. Where the benches do not divide evenly, the
+// A, B, C … from the left, then AA, AB … in a very wide hall.
+export function columnLetter(column: number): string {
+  const letter = String.fromCharCode(65 + (column % 26));
+  return column < 26 ? letter : columnLetter(Math.floor(column / 26) - 1) + letter;
+}
+
+// Seat students as far apart as the bench allows: two on a bench for three sit
+// at its ends, with the middle seat empty.
+function spreadOut(students: BenchSeat[], seatCount: number): (BenchSeat | null)[] {
+  const seats = Array<BenchSeat | null>(seatCount).fill(null);
+  const step = students.length > 1 ? (seatCount - 1) / (students.length - 1) : 0;
+  students.forEach((s, i) => (seats[Math.round(i * step)] = s));
+  return seats;
+}
+
+// A1 is at the front left. Numbers run to the back of a column and start again
+// from 1 at the front of the next. Where the benches do not divide evenly, the
 // columns on the left get one more. Null for a room without bench columns.
 export function layOutBenches(plan: BenchPlan | null, room: Room): BenchLayout | null {
   const columns = Math.min(room.bench?.columns ?? 0, plan?.length ?? 0);
   if (!plan || columns < 1) return null;
-  const benches = plan.map((students, i) => ({
-    no: i + 1,
-    seats: Array.from({ length: room.bench!.seatsPerBench }, (_, s) => students[s] ?? null),
-  }));
-  const each = Math.floor(benches.length / columns);
-  const longer = benches.length % columns;
+  const each = Math.floor(plan.length / columns);
+  const longer = plan.length % columns;
   let from = 0;
-  return Array.from({ length: columns }, (_, c) => benches.slice(from, (from += each + (c < longer ? 1 : 0))));
+  return Array.from({ length: columns }, (_, c) =>
+    plan.slice(from, (from += each + (c < longer ? 1 : 0))).map((students, i) => ({
+      name: `${columnLetter(c)}${i + 1}`,
+      seats: spreadOut(students, room.bench!.seatsPerBench),
+    })),
+  );
 }
 
 // --- Fitting the picture on A4 (all lengths in mm, fonts in pt) -----------
 
 export const LAYOUT_MARGIN = 12;
-export const HEADER_H = 40; // names, room line and blackboard above the benches
+export const HEADER_H = 40; // names, room line and whiteboard above the benches
+export const COLUMN_LABEL_H = 5;
 export const COLUMN_GAP = 8;
 export const BENCH_LABEL_H = 3.6;
 export const BENCH_GAP = 1.6;
@@ -68,8 +85,8 @@ function fitOn(layout: BenchLayout, landscape: boolean, splitRolls: boolean): La
   const across = layout.length * layout[0][0].seats.length;
   const seatW = Math.min(MAX_SEAT_W, (pageW - 2 * LAYOUT_MARGIN - COLUMN_GAP * (layout.length - 1)) / across);
 
-  const minRowH = splitRolls ? 15 : 12;
-  const height = pageH - 2 * LAYOUT_MARGIN - HEADER_H;
+  const minRowH = splitRolls ? 15 : 11.3;
+  const height = pageH - 2 * LAYOUT_MARGIN - HEADER_H - COLUMN_LABEL_H;
   const rowsPerPage = Math.min(rows, Math.floor(height / minRowH));
   const rowH = Math.min(MAX_ROW_H, height / rowsPerPage);
 

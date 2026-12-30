@@ -5,7 +5,7 @@ import { emptyState } from '../src/types';
 import { allocateRooms, buildBenchPlan, moveRoom, withCurrentLabels } from '../src/lib/allocate';
 import { buildAllSheetModels, printedNames } from '../src/lib/exportModel';
 import { addRooms, parseRoomsCsv, roomsToCsv } from '../src/lib/roomsCsv';
-import { fitLayout, layOutBenches, layoutPages } from '../src/lib/benchLayout';
+import { columnLetter, fitLayout, layOutBenches, layoutPages } from '../src/lib/benchLayout';
 import { groupSessions, sessionId, withoutRepeats } from '../src/lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../src/lib/validate';
 
@@ -144,16 +144,33 @@ test('mixed subjects run in roll order from the front', () => {
   }
 });
 
-test('benches fill the room column by column, 22 in 3 as 8 + 7 + 7', () => {
+test('benches fill the room column by column, 22 in 3 as A1–A8, B1–B7, C1–C7', () => {
   const r = room('311', 66, [22, 3, 3]);
   const plan = buildBenchPlan(allocateRooms([r], [sheet('A', 64)])[0], r, 'sequential');
   const layout = layOutBenches(plan, r)!;
-  assert.deepEqual(layout.map((c) => c.map((b) => b.no)), [
-    [1, 2, 3, 4, 5, 6, 7, 8], [9, 10, 11, 12, 13, 14, 15], [16, 17, 18, 19, 20, 21, 22],
-  ]);
+  assert.deepEqual(layout.map((c) => [c[0].name, c.at(-1)!.name, c.length]), [['A1', 'A8', 8], ['B1', 'B7', 7], ['C1', 'C7', 7]]);
+  assert.deepEqual([0, 25, 26, 52].map(columnLetter), ['A', 'Z', 'AA', 'BA']);
   assert.deepEqual(layout[2][6].seats.map((s) => s !== null), [true, false, false]);
   assert.equal(layOutBenches(plan, room('311', 66, [22, 3])), null);
   assert.equal(layOutBenches(plan, room('311', 66, [22, 3, 90]))!.length, 22);
+});
+
+test('two on a bench for three leave the middle seat empty', () => {
+  // The session it was first seen in: MECO comes on two sheets
+  const r = room('311', 66, [22, 3, 3]);
+  const sheets = [sheet('MBOT', 8), sheet('MECO', 19), sheet('MGEO', 1), sheet('MPHI', 4), sheet('MPSY', 4), sheet('MECO', 1, { rolls: ['233042-11-0001'] })];
+  const taken = (list: TopSheet[]) =>
+    layOutBenches(buildBenchPlan(allocateRooms([r], list)[0], r, 'interleave'), r)!.flat().map((b) => b.seats);
+  const seats = taken(sheets);
+  assert.equal(seats.flat().filter(Boolean).length, 37);
+  assert.ok(seats.every((b) => b[1] === null));
+  assert.ok(seats.every((b) => !b[0] || b[0].subjectCode !== b[2]?.subjectCode));
+  // Few of each subject: more benches are used rather than the middle seats
+  assert.ok(taken([sheet('A', 10), sheet('B', 10), sheet('C', 10)]).every((b) => b[1] === null));
+  // Too many for that: every bench is used and only as many middles as needed
+  const full = taken([sheet('A', 20), sheet('B', 20), sheet('C', 10)]);
+  assert.equal(full.filter((b) => b[1]).length, 50 - 44);
+  assert.equal(full.flat().filter(Boolean).length, 50);
 });
 
 test('every student is on the printed room pages, in legible print', () => {
