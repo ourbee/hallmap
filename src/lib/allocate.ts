@@ -16,10 +16,26 @@ const byRoomNumber = (a: Room, b: Room) => a.number.localeCompare(b.number, unde
 //  2. keep all students of a subject in one room — a subject is split across
 //     rooms only when no chosen room can hold it whole (eases script collection);
 //  3. locked plans are preserved; their rolls are removed from the pool first.
+//     A lock on a room that is gone or unavailable is dropped, and so are rolls
+//     no longer in the top sheets; otherwise those students vanish from the plan.
 export function allocateRooms(rooms: Room[], sheets: TopSheet[], lockedPlans: RoomPlan[] = []): RoomPlan[] {
   const activeRooms = rooms.filter((r) => r.active).sort(byRoomNumber);
 
-  const lockedByRoom = new Map(lockedPlans.filter((p) => p.locked).map((p) => [p.roomId, p]));
+  const activeIds = new Set(activeRooms.map((r) => r.id));
+  const currentRolls = new Set(sheets.flatMap((s) => s.rolls));
+  const lockedByRoom = new Map(
+    lockedPlans
+      .filter((p) => p.locked && activeIds.has(p.roomId))
+      .map((p) => [
+        p.roomId,
+        {
+          ...p,
+          groups: p.groups
+            .map((g) => ({ ...g, rolls: g.rolls.filter((r) => currentRolls.has(r)) }))
+            .filter((g) => g.rolls.length > 0),
+        },
+      ]),
+  );
   const lockedRolls = new Set<string>();
   for (const plan of lockedByRoom.values()) {
     for (const g of plan.groups) for (const r of g.rolls) lockedRolls.add(r);
@@ -147,7 +163,12 @@ export function buildBenchPlan(plan: RoomPlan, room: Room, mode: BenchMode): Ben
 
 // Move a whole subject group from one room plan to another (manual adjustment).
 export function moveGroup(plans: RoomPlan[], fromRoomId: string, groupIndex: number, toRoomId: string): RoomPlan[] {
-  return plans.map((p) => {
+  // A room added after generating has no plan yet; without one the block
+  // would leave its old room and arrive nowhere.
+  const all = plans.some((p) => p.roomId === toRoomId)
+    ? plans
+    : [...plans, { roomId: toRoomId, groups: [], locked: false }];
+  return all.map((p) => {
     if (p.roomId === fromRoomId) {
       return { ...p, groups: p.groups.filter((_, i) => i !== groupIndex) };
     }

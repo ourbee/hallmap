@@ -8,7 +8,7 @@ import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
 import type { Room } from '../../types';
 import { makeId } from '../../lib/id';
-import { parseRoomsCsv, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
+import { parseRoomsCsv, replaceRooms, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
 import { FileDrop } from '../FileDrop';
 
 export function RoomsStep() {
@@ -47,7 +47,7 @@ export function RoomsStep() {
     const { rooms, errors } = parseRoomsCsv(text);
     const msgs = [...errors];
     if (rooms.length > 0) {
-      update({ rooms: replaceOnUpload ? rooms : [...state.rooms, ...rooms] });
+      update({ rooms: replaceOnUpload ? replaceRooms(state.rooms, rooms) : [...state.rooms, ...rooms] });
       msgs.unshift(`Imported ${rooms.length} room(s) from ${file.name}.`);
     } else {
       msgs.unshift(`No valid rooms found in ${file.name}.`);

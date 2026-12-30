@@ -96,3 +96,23 @@ function splitCsvLine(line: string): string[] {
   out.push(cur);
   return out.map((s) => s.trim());
 }
+
+const roomKey = (number: string) => number.trim().toLowerCase();
+
+// Replace the room list but keep the identity of rooms that are still in it.
+// Seating plans point at a room by id, so a re-uploaded Room 101 has to stay
+// the same Room 101 or every plan made for it is orphaned.
+export function replaceRooms(current: Room[], uploaded: Room[]): Room[] {
+  const idByNumber = new Map<string, string>();
+  for (const r of current) {
+    const key = roomKey(r.number);
+    if (key && !idByNumber.has(key)) idByNumber.set(key, r.id);
+  }
+  return uploaded.map((r) => {
+    const key = roomKey(r.number);
+    const id = idByNumber.get(key);
+    if (!id) return r;
+    idByNumber.delete(key); // a number listed twice keeps the id only once
+    return { ...r, id };
+  });
+}

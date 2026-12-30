@@ -9,6 +9,7 @@ import { useStore } from '../../state/store';
 import type { CopyType, ExportContent, RollDisplay } from '../../types';
 import { buildAllSheetModels } from '../../lib/exportModel';
 import type { SheetModel, SheetOptions } from '../../lib/exportModel';
+import { validatePlans } from '../../lib/validate';
 
 export function ExportStep() {
   const { state, update } = useStore();
@@ -104,6 +105,13 @@ export function ExportStep() {
     setBusy('');
   };
 
+  // The sheets are what gets printed, so a broken plan has to be said here too.
+  const planErrors = validatePlans(
+    arrangement.roomPlans,
+    state.rooms,
+    state.topSheets.filter((s) => `${s.date}|${s.session}` === arrangement.id),
+  ).filter((w) => w.level === 'error');
+
   const hasBenchData = arrangement
     ? arrangement.roomPlans.some((p) => {
         const room = state.rooms.find((r) => r.id === p.roomId);
@@ -120,6 +128,12 @@ export function ExportStep() {
           blank Total Present / Total Absent / Signature rows for use inside the exam room; the{' '}
           <strong>notice copy</strong> omits them, for posting outside the centre and outside each room.
         </p>
+
+        {planErrors.map((w, i) => (
+          <div key={i} className="alert error">
+            {w.message} These sheets are not ready to print: check the Arrange step.
+          </div>
+        ))}
 
         <div className="btn-row" style={{ marginBottom: 10 }}>
           <span className="badge blue">

@@ -80,14 +80,53 @@ export function validateSession(
   return warnings;
 }
 
+const some = (rolls: string[]) => rolls.slice(0, 3).join(', ') + (rolls.length > 3 ? '…' : '');
+
+// Compares the plan with the CURRENT rooms and top sheets, roll by roll. A
+// student counts as seated only in a room that still exists: comparing totals
+// alone called a session fully seated after its rooms had been replaced, or
+// after its roll numbers had changed.
+export function checkSeating(plans: RoomPlan[], rooms: Room[], sheets: TopSheet[]) {
+  const roomIds = new Set(rooms.map((r) => r.id));
+  const waiting = new Map<string, number>();
+  for (const s of sheets) for (const r of s.rolls) waiting.set(r, (waiting.get(r) ?? 0) + 1);
+
+  let seated = 0;
+  let inMissingRooms = 0;
+  const extra: string[] = [];
+  for (const p of plans) {
+    const exists = roomIds.has(p.roomId);
+    for (const g of p.groups) {
+      for (const r of g.rolls) {
+        if (!exists) {
+          inMissingRooms++;
+          continue;
+        }
+        const left = waiting.get(r) ?? 0;
+        if (left > 0) {
+          waiting.set(r, left - 1);
+          seated++;
+        } else {
+          extra.push(r);
+        }
+      }
+    }
+  }
+  const unseated = [...waiting].flatMap(([roll, n]) => Array<string>(n).fill(roll));
+  return { seated, unseated, extra, inMissingRooms };
+}
+
 export function validatePlans(plans: RoomPlan[], rooms: Room[], sheets: TopSheet[]): Warning[] {
   const warnings: Warning[] = [];
   const roomById = new Map(rooms.map((r) => [r.id, r]));
 
   for (const p of plans) {
     const room = roomById.get(p.roomId);
-    if (!room) continue;
+    if (!room) continue; // reported below, for all missing rooms together
     const seated = p.groups.reduce((n, g) => n + g.rolls.length, 0);
+    if (seated > 0 && !room.active) {
+      warnings.push({ level: 'error', message: `Room ${room.number} is marked not available but holds ${seated} students.` });
+    }
     if (seated > room.capacity) {
       warnings.push({ level: 'error', message: `Room ${room.number} holds ${seated} students but capacity is ${room.capacity}.` });
     }
@@ -99,10 +138,21 @@ export function validatePlans(plans: RoomPlan[], rooms: Room[], sheets: TopSheet
     }
   }
 
-  const total = sheets.reduce((n, s) => n + s.rolls.length, 0);
-  const seated = plans.reduce((n, p) => n + p.groups.reduce((m, g) => m + g.rolls.length, 0), 0);
-  if (seated < total) {
-    warnings.push({ level: 'error', message: `${total - seated} student(s) are not seated in any room.` });
+  const { unseated, extra, inMissingRooms } = checkSeating(plans, rooms, sheets);
+  if (inMissingRooms > 0) {
+    warnings.push({
+      level: 'error',
+      message: `${inMissingRooms} student(s) were placed in rooms that are no longer in the room list. Regenerate the arrangement, or move them to another room below.`,
+    });
+  }
+  if (unseated.length > 0) {
+    warnings.push({ level: 'error', message: `${unseated.length} student(s) are not seated in any room (${some(unseated)}).` });
+  }
+  if (extra.length > 0) {
+    warnings.push({
+      level: 'error',
+      message: `${extra.length} seat(s) hold roll numbers that are not in this session's top sheets, or are seated twice (${some(extra)}). Regenerate the arrangement.`,
+    });
   }
 
   return warnings;

@@ -7,7 +7,7 @@ import { useMemo, useState } from 'react';
 import { useStore } from '../../state/store';
 import type { Arrangement, BenchMode, RoomPlan, TopSheet } from '../../types';
 import { allocateRooms, buildBenchPlan, moveGroup } from '../../lib/allocate';
-import { validatePlans, validateSession } from '../../lib/validate';
+import { checkSeating, validatePlans, validateSession } from '../../lib/validate';
 
 interface SessionKey {
   id: string;
@@ -77,7 +77,7 @@ export function ArrangeStep() {
 
   const totalStudents = selected?.sheets.reduce((n, s) => n + s.rolls.length, 0) ?? 0;
   const totalCapacity = state.rooms.filter((r) => r.active).reduce((n, r) => n + r.capacity, 0);
-  const seated = arrangement?.roomPlans.reduce((n, p) => n + p.groups.reduce((m, g) => m + g.rolls.length, 0), 0) ?? 0;
+  const seated = arrangement && selected ? checkSeating(arrangement.roomPlans, state.rooms, selected.sheets).seated : 0;
 
   return (
     <>
@@ -200,8 +200,46 @@ function RoomCard({
 }) {
   const { state } = useStore();
   const room = state.rooms.find((r) => r.id === plan.roomId);
-  if (!room) return null;
   const seatedHere = plan.groups.reduce((n, g) => n + g.rolls.length, 0);
+  if (!room) {
+    // The room was deleted after this plan was made. Keep its students in view
+    // until they are moved, rather than hiding them.
+    if (seatedHere === 0) return null;
+    return (
+      <div className="room-card over">
+        <div className="room-head">
+          <h3>Room no longer in the list</h3>
+          <span className="badge red">{seatedHere} to move</span>
+        </div>
+        {plan.groups.map((g, gi) => (
+          <div key={gi} className="group-line">
+            <strong>
+              {g.subjectCode} ({g.rolls.length})
+            </strong>
+            <span className="rolls">
+              {g.rolls.slice(0, 4).join(' ')}
+              {g.rolls.length > 4 ? ` … ${g.rolls[g.rolls.length - 1]}` : ''}
+            </span>
+            <select
+              aria-label={`Move ${g.subjectCode} to another room`}
+              value=""
+              onChange={(e) => e.target.value && onMove(gi, e.target.value)}
+              style={{ width: 'auto', marginLeft: 'auto', fontSize: '0.82rem', padding: '4px 8px' }}
+            >
+              <option value="">Move to…</option>
+              {state.rooms
+                .filter((r) => r.active)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    Room {r.number}
+                  </option>
+                ))}
+            </select>
+          </div>
+        ))}
+      </div>
+    );
+  }
   const over = seatedHere > room.capacity;
   const benchPlan = buildBenchPlan(plan, room, arrangement.benchMode);
   const otherRooms = state.rooms.filter((r) => r.active && r.id !== room.id);
