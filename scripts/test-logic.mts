@@ -6,6 +6,7 @@ import { allocateRooms, buildBenchPlan, moveRoom, withCurrentLabels } from '../s
 import { buildAllSheetModels, printedNames } from '../src/lib/exportModel';
 import { addRooms, parseRoomsCsv, roomsToCsv } from '../src/lib/roomsCsv';
 import { columnLetter, fitLayout, layOutBenches, layoutPages } from '../src/lib/benchLayout';
+import { benchSeats, benchSizes, columnsFromText } from '../src/lib/benches';
 import { groupSessions, sessionId, withoutRepeats } from '../src/lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../src/lib/validate';
 
@@ -148,9 +149,9 @@ test('benches fill the room column by column, 22 in 3 as A1–A8, B1–B7, C1–
   const r = room('311', 66, [22, 3, 3]);
   const plan = buildBenchPlan(allocateRooms([r], [sheet('A', 64)])[0], r, 'sequential');
   const layout = layOutBenches(plan, r)!;
-  assert.deepEqual(layout.map((c) => [c[0].name, c.at(-1)!.name, c.length]), [['A1', 'A8', 8], ['B1', 'B7', 7], ['C1', 'C7', 7]]);
+  assert.deepEqual(layout.map((c) => [c.benches[0].name, c.benches.at(-1)!.name, c.benches.length]), [['A1', 'A8', 8], ['B1', 'B7', 7], ['C1', 'C7', 7]]);
   assert.deepEqual([0, 25, 26, 52].map(columnLetter), ['A', 'Z', 'AA', 'BA']);
-  assert.deepEqual(layout[2][6].seats.map((s) => s !== null), [true, false, false]);
+  assert.deepEqual(layout[2].benches[6].seats.map((s) => s !== null), [true, false, false]);
   assert.equal(layOutBenches(plan, room('311', 66, [22, 3])), null);
   assert.equal(layOutBenches(plan, room('311', 66, [22, 3, 90]))!.length, 22);
 });
@@ -160,7 +161,7 @@ test('two on a bench for three leave the middle seat empty', () => {
   const r = room('311', 66, [22, 3, 3]);
   const sheets = [sheet('MBOT', 8), sheet('MECO', 19), sheet('MGEO', 1), sheet('MPHI', 4), sheet('MPSY', 4), sheet('MECO', 1, { rolls: ['233042-11-0001'] })];
   const taken = (list: TopSheet[]) =>
-    layOutBenches(buildBenchPlan(allocateRooms([r], list)[0], r, 'interleave'), r)!.flat().map((b) => b.seats);
+    layOutBenches(buildBenchPlan(allocateRooms([r], list)[0], r, 'interleave'), r)!.flatMap((c) => c.benches).map((b) => b.seats);
   const seats = taken(sheets);
   assert.equal(seats.flat().filter(Boolean).length, 37);
   assert.ok(seats.every((b) => b[1] === null));
@@ -180,10 +181,85 @@ test('every student is on the printed room pages, in legible print', () => {
     const s = sheet('ENG', n, { rolls: Array.from({ length: n }, (_, i) => `232033-11-${String(i + 1).padStart(4, '0')}`) });
     const layout = layOutBenches(buildBenchPlan(allocateRooms([r], [s])[0], r, 'sequential'), r)!;
     const fit = fitLayout(layout);
-    const printed = layoutPages(layout, fit.rowsPerPage).flat(2).flatMap((b) => b.seats.map((x) => x?.roll));
+    const printed = layoutPages(layout, fit.rowsPerPage).flat().flatMap((c) => c.benches).flatMap((b) => b.seats.map((x) => x?.roll));
     assert.deepEqual([...printed].sort(), [...s.rolls].sort());
     assert.ok(fit.rollFont >= 6.5, `${benches}x${seats} in ${columns}: ${fit.rollFont}pt`);
   }
+});
+
+// Room 311 with four columns: B and D have benches for two, D has fewer
+const unevenRoom = (text = '7x3 7x2 7x3 5x2'): Room => {
+  const r = room('311', 66, [22, 3, 4]);
+  return { ...r, bench: { ...r.bench!, uneven: columnsFromText(text)! } };
+};
+
+test('uneven columns: every bench keeps its own number of seats', () => {
+  const r = unevenRoom();
+  assert.equal(benchSeats(r), 66);
+  const sheets = [sheet('A', 30), sheet('B', 36)];
+  for (const mode of ['sequential', 'interleave'] as const) {
+    const layout = layOutBenches(buildBenchPlan(allocateRooms([r], sheets)[0], r, mode), r)!;
+    assert.deepEqual(layout.map((c) => [c.benches.length, c.benches[0].seats.length]), [[7, 3], [7, 2], [7, 3], [5, 2]]);
+    assert.equal(layout[3].benches[4].name, 'D5');
+    assert.equal(layout.flatMap((c) => c.benches).flatMap((b) => b.seats).filter(Boolean).length, 66);
+  }
+});
+
+test('uneven columns: gaps first, then pairs on benches for two, middle seats last', () => {
+  const r = unevenRoom();
+  const loads = (n: number) => {
+    const half = Math.ceil(n / 3);
+    const list = [sheet('A', half), sheet('B', half), sheet('C', n - 2 * half)];
+    const layout = layOutBenches(buildBenchPlan(allocateRooms([r], list)[0], r, 'interleave'), r)!;
+    const benches = layout.flatMap((c) => c.benches);
+    for (const b of benches) {
+      const codes = b.seats.flatMap((s) => (s ? [s.subjectCode] : []));
+      assert.equal(new Set(codes).size, codes.length, `${n} students, bench ${b.name}`);
+    }
+    const on = (size: number, count: number) =>
+      benches.filter((b) => b.seats.length === size && b.seats.filter(Boolean).length === count).length;
+    return { pairs: on(2, 2), middles: on(3, 3) };
+  };
+  assert.deepEqual(loads(40), { pairs: 0, middles: 0 }); // 14 x 2 + 12 x 1
+  assert.deepEqual(loads(46), { pairs: 6, middles: 0 });
+  assert.deepEqual(loads(52), { pairs: 12, middles: 0 });
+  assert.deepEqual(loads(55), { pairs: 12, middles: 3 });
+});
+
+test('200 random uneven rooms: everyone seated once, a subject doubled only when it must be', () => {
+  let seed = 11;
+  const pick = (n: number) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * n);
+  for (let t = 0; t < 200; t++) {
+    const text = Array.from({ length: 1 + pick(5) }, () => `${1 + pick(9)}x${1 + pick(4)}`).join(' ');
+    const r = { ...unevenRoom(text), capacity: 999 };
+    const sheets: TopSheet[] = [];
+    for (let left = 1 + pick(benchSeats(r)!); left > 0; ) {
+      const n = Math.min(left, 1 + pick(20));
+      sheets.push(sheet(`S${sheets.length}X`, n));
+      left -= n;
+    }
+    const plan = allocateRooms([r], sheets)[0];
+    const benches = buildBenchPlan(plan, r, 'interleave')!;
+    const sizes = benchSizes(r)!;
+    assert.ok(benches.every((b, i) => b.length <= sizes[i]), text);
+    assert.deepEqual(benches.flat().map((s) => s.roll).sort(), sheets.flatMap((s) => s.rolls).sort());
+    if (new Set(sizes).size === 1 && Math.max(...sheets.map((s) => s.rolls.length)) <= sizes.length) {
+      assert.ok(benches.every((b) => new Set(b.map((s) => s.subjectCode)).size === b.length), text);
+    }
+  }
+});
+
+test('uneven columns print in full and survive the CSV', () => {
+  const r = unevenRoom('3x2 25x3 7x2');
+  const n = benchSeats(r)!;
+  const layout = layOutBenches(buildBenchPlan(allocateRooms([{ ...r, capacity: n }], [sheet('A', n)])[0], r, 'sequential'), r)!;
+  const pages = layoutPages(layout, 10);
+  assert.equal(pages.length, 3);
+  assert.equal(pages.flat().flatMap((c) => c.benches).flatMap((b) => b.seats).filter(Boolean).length, n);
+  assert.deepEqual(parseRoomsCsv(roomsToCsv([r])).rooms[0].bench?.uneven, r.bench!.uneven);
+  assert.deepEqual(columnsFromText('7 X 3; 7×2, 5*2'), [{ benches: 7, seats: 3 }, { benches: 7, seats: 2 }, { benches: 5, seats: 2 }]);
+  const bad = parseRoomsCsv('Room Number\n9,30,,15,2,yes,3,7by3');
+  assert.deepEqual([bad.errors.length, bad.rooms[0].bench?.columns], [1, 3]);
 });
 
 test('bench columns survive the CSV, and older lists still load', () => {

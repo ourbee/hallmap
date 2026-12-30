@@ -3,18 +3,20 @@
  * https://github.com/ourbee
  */
 
-import type { Room } from '../types';
+import type { BenchConfig, Room } from '../types';
+import { columnsFromText, columnsToText } from './benches';
 import { makeId } from './id';
 
 export const ROOMS_CSV_HEADER =
-  'Room Number,Capacity,Building/Floor,Benches (optional),Seats per Bench (optional),Available (yes/no),Bench Columns (optional)';
+  'Room Number,Capacity,Building/Floor,Benches (optional),Seats per Bench (optional),Available (yes/no),Bench Columns (optional),Uneven Columns as benches x seats (optional)';
 
 export function roomsTemplateCsv(): string {
   return [
     ROOMS_CSV_HEADER,
-    '101,30,Ground Floor,15,2,yes,3',
-    '102,24,Ground Floor,,,yes,',
-    '201,40,First Floor,20,2,yes,',
+    '101,30,Ground Floor,15,2,yes,3,',
+    '102,24,Ground Floor,,,yes,,',
+    '201,40,First Floor,20,2,yes,,',
+    '311,66,Third Floor,,,yes,,7x3 7x2 7x3 5x2',
   ].join('\n');
 }
 
@@ -24,10 +26,12 @@ export function roomsToCsv(rooms: Room[]): string {
       csvEscape(r.number),
       r.capacity,
       csvEscape(r.building),
-      r.bench?.benchCount ?? '',
-      r.bench?.seatsPerBench ?? '',
+      // Uneven columns say it all; the plain numbers would contradict them
+      (!r.bench?.uneven && r.bench?.benchCount) || '',
+      (!r.bench?.uneven && r.bench?.seatsPerBench) || '',
       r.active ? 'yes' : 'no',
-      r.bench?.columns ?? '',
+      (!r.bench?.uneven && r.bench?.columns) || '',
+      r.bench?.uneven ? columnsToText(r.bench.uneven) : '',
     ].join(','),
   );
   return [ROOMS_CSV_HEADER, ...lines].join('\n');
@@ -42,7 +46,7 @@ export function parseRoomsCsv(text: string): { rooms: Room[]; errors: string[] }
 
   for (let i = start; i < lines.length; i++) {
     const cols = splitCsvLine(lines[i]);
-    const [number, capacity, building = '', benches = '', seats = '', active = 'yes', benchColumns = ''] = cols;
+    const [number, capacity, building = '', benches = '', seats = '', active = 'yes', benchColumns = '', unevenColumns = ''] = cols;
     if (!number?.trim()) continue;
     const cap = parseInt(capacity, 10);
     if (!Number.isFinite(cap) || cap <= 0) {
@@ -57,10 +61,20 @@ export function parseRoomsCsv(text: string): { rooms: Room[]; errors: string[] }
     const benchCount = parseInt(benches, 10);
     const seatsPerBench = parseInt(seats, 10);
     const columns = parseInt(benchColumns, 10);
-    const bench =
-      Number.isFinite(benchCount) && benchCount > 0 && Number.isFinite(seatsPerBench) && seatsPerBench > 0
-        ? { benchCount, seatsPerBench, ...(columns > 0 ? { columns } : {}) }
-        : null;
+    const uneven = unevenColumns ? columnsFromText(unevenColumns) : null;
+    if (unevenColumns && !uneven) {
+      errors.push(`Row ${i + 1}: the uneven columns "${unevenColumns}" were not understood. Write them like 7x3 7x2 5x2.`);
+    }
+    const bench: BenchConfig | null = uneven
+      ? {
+          benchCount: uneven.reduce((n, c) => n + c.benches, 0),
+          seatsPerBench: Math.max(...uneven.map((c) => c.seats)),
+          columns: uneven.length,
+          uneven,
+        }
+      : Number.isFinite(benchCount) && benchCount > 0 && Number.isFinite(seatsPerBench) && seatsPerBench > 0
+          ? { benchCount, seatsPerBench, ...(columns > 0 ? { columns } : {}) }
+          : null;
     rooms.push({
       id: makeId('room-'),
       number: number.trim(),

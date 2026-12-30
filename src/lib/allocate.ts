@@ -4,12 +4,7 @@
  */
 
 import type { BenchMode, BenchPlan, Room, RoomPlan, SubjectGroup, TopSheet } from '../types';
-
-// Seats on the benches, or null while the bench details are not both filled in.
-export function benchSeats(room: Room): number | null {
-  if (!room.bench || room.bench.benchCount <= 0 || room.bench.seatsPerBench <= 0) return null;
-  return room.bench.benchCount * room.bench.seatsPerBench;
-}
+import { benchSeats, benchSizes } from './benches';
 
 // How many students can really be seated. Where the benches are known they set
 // the limit: anyone beyond them would be missing from the printed bench plan.
@@ -142,55 +137,74 @@ export function unassignedCount(sheets: TopSheet[], plans: RoomPlan[]): number {
 
 // --- Bench plans ---------------------------------------------------------
 
+// How many students to put on each bench. Seats are taken in the order that
+// leaves neighbours furthest apart:
+//  1. seats with an empty one between them: two on a bench for three, one on a
+//     bench for two;
+//  2. the last seat of a bench for two (or four), which puts two side by side;
+//  3. the middle seats of a bench for three, which put three in a row.
+// Benches at the end stay free when neither the gaps nor a large subject (one
+// student per bench) need them.
+function studentsPerBench(sizes: number[], students: number, largestSubject: number): number[] {
+  const spaced = sizes.map((size) => Math.ceil(size / 2));
+  let used = 0;
+  for (let room = 0; used < sizes.length && (room < students || used < largestSubject); used++) room += spaced[used];
+
+  const load = sizes.map(() => 0);
+  let left = students;
+  const fillTo = (limit: (bench: number) => number) => {
+    for (let nth = 1; nth <= Math.max(...sizes) && left > 0; nth++) {
+      for (let b = 0; b < used && left > 0; b++) {
+        if (load[b] < nth && nth <= limit(b)) {
+          load[b]++;
+          left--;
+        }
+      }
+    }
+  };
+  fillTo((b) => spaced[b]);
+  fillTo((b) => (sizes[b] % 2 === 0 ? spaced[b] + 1 : spaced[b]));
+  fillTo((b) => sizes[b]);
+  return load;
+}
+
 // sequential: keep subject blocks together, fill bench by bench.
 // interleave: bench-mates get different subjects wherever possible (anti-copying),
 // leaving seats empty when there is room to spare.
 export function buildBenchPlan(plan: RoomPlan, room: Room, mode: BenchMode): BenchPlan | null {
-  if (!room.bench || benchSeats(room) === null) return null;
-  const { benchCount, seatsPerBench } = room.bench;
+  const sizes = benchSizes(room);
+  if (!sizes) return null;
 
   if (mode === 'sequential') {
     const flat = plan.groups.flatMap((g) => g.rolls.map((roll) => ({ roll, subjectCode: g.subjectCode })));
-    const benches: BenchPlan = [];
-    for (let b = 0; b < benchCount; b++) {
-      benches.push(flat.slice(b * seatsPerBench, (b + 1) * seatsPerBench));
-    }
-    return benches;
+    let from = 0;
+    return sizes.map((size) => flat.slice(from, (from += size)));
   }
 
-  // Interleave: take the subjects one after another, biggest first, and give
-  // every bench its first student before any bench gets its second. A subject
-  // then shares a bench with itself only if it has more students than there are
-  // benches. Two sheets with one code (B.A. and B.Sc.) count as one subject and
-  // have to follow each other for that to hold.
-  const perSubject = new Map<string, number>();
-  for (const g of plan.groups) perSubject.set(g.subjectCode, (perSubject.get(g.subjectCode) ?? 0) + g.rolls.length);
-  const queue = [...perSubject]
-    .sort(([, a], [, b]) => b - a)
-    .flatMap(([code]) => plan.groups.filter((g) => g.subjectCode === code))
-    .flatMap((g) => g.rolls.map((roll) => ({ roll, subjectCode: g.subjectCode })));
-  // Use enough benches, while there are any, for an empty seat between
-  // neighbours: two students on a bench for three, three on a bench for five.
-  const spaced = Math.ceil(seatsPerBench / 2);
-  const used = Math.min(benchCount, Math.max(Math.ceil(queue.length / spaced), ...perSubject.values(), 1));
-  const benches: BenchPlan = Array.from({ length: benchCount }, () => []);
-  const seated = queue.slice(0, used * seatsPerBench);
-  seated.forEach((s, i) => benches[i % used].push(s));
+  // Interleave: two sheets with one code (B.A. and B.Sc.) are one subject.
+  const rolls = new Map<string, string[]>();
+  for (const g of plan.groups) rolls.set(g.subjectCode, [...(rolls.get(g.subjectCode) ?? []), ...g.rolls]);
+  const subjects = [...rolls].sort(([, a], [, b]) => b.length - a.length);
+  const total = subjects.reduce((n, [, r]) => n + r.length, 0);
+  const free = studentsPerBench(sizes, total, subjects[0]?.[1].length ?? 0);
+  const benches: BenchPlan = sizes.map(() => []);
 
-  // That settles which subject sits where, but a subject dealt out from the
-  // middle of the room has its first rolls near the back. Hand each subject's
-  // seats out again from Bench 1, second seats on a bench coming last.
-  const seats = new Map<string, { bench: number; seat: number; nth: number }[]>();
-  benches.forEach((students, bench) =>
-    students.forEach(({ subjectCode }, seat) => {
-      const nth = students.slice(0, seat).filter((s) => s.subjectCode === subjectCode).length;
-      seats.set(subjectCode, [...(seats.get(subjectCode) ?? []), { bench, seat, nth }]);
-    }),
-  );
-  for (const [code, places] of seats) {
-    const inOrder = seated.filter((s) => s.subjectCode === code);
-    places.sort((a, b) => a.nth - b.nth || a.bench - b.bench);
-    places.forEach((p, i) => (benches[p.bench][p.seat] = inOrder[i]));
+  // Biggest subject first, one student per bench, on the benches with the most
+  // places left. That way a subject shares a bench with itself only when there
+  // is no other way to seat it.
+  for (const [subjectCode, list] of subjects) {
+    const places: number[] = [];
+    while (places.length < list.length) {
+      const open = free.flatMap((n, bench) => (n > 0 ? [bench] : []));
+      if (open.length === 0) break; // more students than seats; the checks report it
+      const round = open.sort((a, b) => free[b] - free[a] || a - b).slice(0, list.length - places.length);
+      for (const bench of round.sort((a, b) => a - b)) {
+        free[bench]--;
+        places.push(bench);
+      }
+    }
+    // Rolls run from the front of the room; second places on a bench come last
+    places.forEach((bench, i) => benches[bench].push({ roll: list[i], subjectCode }));
   }
   return benches;
 }

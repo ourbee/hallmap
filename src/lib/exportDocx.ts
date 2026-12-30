@@ -26,12 +26,12 @@ import {
   COLUMN_GAP,
   COLUMN_LABEL_H,
   LAYOUT_MARGIN,
-  columnLetter,
   fitLayout,
   layoutPages,
+  rowCount,
   seatRollLines,
 } from './benchLayout';
-import type { BenchLayout, LayoutFit, PlacedBench } from './benchLayout';
+import type { BenchLayout, LayoutFit, PlacedBench, PlacedColumn } from './benchLayout';
 import type { SheetModel } from './exportModel';
 
 const LABEL_WIDTH = 28; // percent
@@ -226,7 +226,6 @@ function layoutPara(text: string, size: number, opts: { bold?: boolean; align?: 
 
 function roomPageChildren(m: SheetModel, layout: BenchLayout, fit: LayoutFit, continued: boolean): (Paragraph | Table)[] {
   const width = twips(fit.pageW - 2 * LAYOUT_MARGIN);
-  const seats = layout[0][0].seats.length;
   const seatW = twips(fit.seatW);
   const gapW = twips(COLUMN_GAP);
   const when = [m.dateDay, m.timeSlot].filter(Boolean).join(', ');
@@ -263,7 +262,7 @@ function roomPageChildren(m: SheetModel, layout: BenchLayout, fit: LayoutFit, co
   });
 
   const gapCell = () => new TableCell({ width: { size: gapW, type: WidthType.DXA }, borders: noBorders, children: [layoutPara('', 2)] });
-  const wideCell = (text: string, size: number, align: 'left' | 'center') =>
+  const wideCell = (text: string, size: number, align: 'left' | 'center', seats: number) =>
     new TableCell({
       columnSpan: seats,
       width: { size: seatW * seats, type: WidthType.DXA },
@@ -272,8 +271,8 @@ function roomPageChildren(m: SheetModel, layout: BenchLayout, fit: LayoutFit, co
       verticalAlign: VerticalAlign.BOTTOM,
       children: [layoutPara(text, size, { bold: true, align })],
     });
-  const labelCells = (bench: PlacedBench | undefined) => [wideCell(bench?.name ?? '', 8, 'left')];
-  const seatCells = (bench: PlacedBench | undefined) =>
+  const labelCells = (bench: PlacedBench | undefined, { seats }: PlacedColumn) => [wideCell(bench?.name ?? '', 8, 'left', seats)];
+  const seatCells = (bench: PlacedBench | undefined, { seats }: PlacedColumn) =>
     Array.from({ length: seats }, (_, i) => {
       const s = bench?.seats[i];
       return new TableCell({
@@ -291,15 +290,14 @@ function roomPageChildren(m: SheetModel, layout: BenchLayout, fit: LayoutFit, co
           : [layoutPara('', fit.codeFont)],
       });
     });
-  const row = (height: number, r: number, cells: (bench: PlacedBench | undefined, column: number) => TableCell[]) =>
+  const row = (height: number, r: number, cells: (bench: PlacedBench | undefined, column: PlacedColumn) => TableCell[]) =>
     new TableRow({
       cantSplit: true,
       height: { value: twips(height), rule: HeightRule.EXACT },
-      children: layout.flatMap((column, c) => [...(c > 0 ? [gapCell()] : []), ...cells(column[r], c)]),
+      children: layout.flatMap((column, c) => [...(c > 0 ? [gapCell()] : []), ...cells(column.benches[r], column)]),
     });
 
-  const seatWidths = Array<number>(seats).fill(seatW);
-  const columnWidths = layout.flatMap((_, c) => (c > 0 ? [gapW, ...seatWidths] : seatWidths));
+  const columnWidths = layout.flatMap((column, c) => [...(c > 0 ? [gapW] : []), ...Array<number>(column.seats).fill(seatW)]);
   const benches = new Table({
     alignment: AlignmentType.CENTER,
     width: { size: columnWidths.reduce((a, b) => a + b, 0), type: WidthType.DXA },
@@ -307,8 +305,8 @@ function roomPageChildren(m: SheetModel, layout: BenchLayout, fit: LayoutFit, co
     layout: TableLayoutType.FIXED,
     borders: { ...noBorders, insideHorizontal: noLine, insideVertical: noLine },
     rows: [
-      row(COLUMN_LABEL_H, 0, (_, c) => [wideCell(`Column ${columnLetter(c)}`, 10, 'center')]),
-      ...layout[0].flatMap((_, r) => [
+      row(COLUMN_LABEL_H, 0, (bench, c) => [wideCell(bench ? `Column ${c.letter}` : '', 10, 'center', c.seats)]),
+      ...Array.from({ length: rowCount(layout) }, (_, r) => r).flatMap((r) => [
         row(BENCH_LABEL_H + BENCH_GAP, r, labelCells),
         row(fit.rowH - BENCH_LABEL_H - BENCH_GAP, r, seatCells),
       ]),

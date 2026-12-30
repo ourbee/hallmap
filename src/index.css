@@ -272,6 +272,27 @@ table.data td {
 
 table.data input[type='text'], table.data input[type='number'] { padding: 5px 8px; }
 
+table.data input:disabled { background: var(--bg); color: var(--muted); }
+.link-btn {
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--primary-dark);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* A room's benches, column by column */
+.column-strip { padding: 12px 14px; border-radius: 10px; background: var(--primary-soft); }
+.column-strip table { margin: 10px 0; border-collapse: collapse; }
+table.data .column-strip th { padding: 4px 10px 4px 0; border: none; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+table.data .column-strip td { min-width: 84px; padding: 4px 10px 4px 0; border: none; }
+
 /* Badges & alerts */
 .badge {
   display: inline-block;
@@ -420,13 +441,12 @@ details.bench-details summary {
   letter-spacing: 0.12em;
   text-align: center;
 }
-.bench-columns { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 16px; }
+.bench-columns { display: grid; gap: 16px; }
 .bench { margin-bottom: 8px; }
 .column-name { margin-bottom: 4px; font-size: 0.8rem; font-weight: 700; text-align: center; }
 .bench-no { font-size: 0.72rem; font-weight: 700; color: var(--muted); }
 .bench-seats {
   display: grid;
-  grid-template-columns: repeat(var(--seats), minmax(0, 1fr));
   border: 1px solid #b9c3d3;
   border-radius: 6px;
   overflow: hidden;

@@ -4,6 +4,7 @@
  */
 
 import type { BenchPlan, BenchSeat, Room } from '../types';
+import { benchColumns } from './benches';
 import { splitRoll } from './rollFormat';
 
 export interface PlacedBench {
@@ -12,8 +13,17 @@ export interface PlacedBench {
 }
 
 // The room seen facing the board: columns from left to right, each listing its
-// benches from the front to the back.
-export type BenchLayout = PlacedBench[][];
+// benches from the front to the back. Columns may differ in length and seats.
+export interface PlacedColumn {
+  letter: string;
+  seats: number; // on each bench
+  benches: PlacedBench[];
+}
+export type BenchLayout = PlacedColumn[];
+
+// Benches in the longest column
+export const rowCount = (layout: BenchLayout) => Math.max(...layout.map((c) => c.benches.length));
+export const seatsAcross = (layout: BenchLayout) => layout.reduce((n, c) => n + c.seats, 0);
 
 // A, B, C … from the left, then AA, AB … in a very wide hall.
 export function columnLetter(column: number): string {
@@ -31,20 +41,19 @@ function spreadOut(students: BenchSeat[], seatCount: number): (BenchSeat | null)
 }
 
 // A1 is at the front left. Numbers run to the back of a column and start again
-// from 1 at the front of the next. Where the benches do not divide evenly, the
-// columns on the left get one more. Null for a room without bench columns.
+// from 1 at the front of the next. Null for a room without bench columns.
 export function layOutBenches(plan: BenchPlan | null, room: Room): BenchLayout | null {
-  const columns = Math.min(room.bench?.columns ?? 0, plan?.length ?? 0);
-  if (!plan || columns < 1) return null;
-  const each = Math.floor(plan.length / columns);
-  const longer = plan.length % columns;
+  const columns = benchColumns(room);
+  if (!plan || !columns) return null;
   let from = 0;
-  return Array.from({ length: columns }, (_, c) =>
-    plan.slice(from, (from += each + (c < longer ? 1 : 0))).map((students, i) => ({
+  return columns.map(({ benches, seats }, c) => ({
+    letter: columnLetter(c),
+    seats,
+    benches: plan.slice(from, (from += benches)).map((students, i) => ({
       name: `${columnLetter(c)}${i + 1}`,
-      seats: spreadOut(students, room.bench!.seatsPerBench),
+      seats: spreadOut(students, seats),
     })),
-  );
+  }));
 }
 
 // --- Fitting the picture on A4 (all lengths in mm, fonts in pt) -----------
@@ -81,16 +90,15 @@ export function seatRollLines(roll: string, split: boolean): string[] {
 
 function fitOn(layout: BenchLayout, landscape: boolean, splitRolls: boolean): LayoutFit {
   const [pageW, pageH] = landscape ? [297, 210] : [210, 297];
-  const rows = layout[0].length;
-  const across = layout.length * layout[0][0].seats.length;
-  const seatW = Math.min(MAX_SEAT_W, (pageW - 2 * LAYOUT_MARGIN - COLUMN_GAP * (layout.length - 1)) / across);
+  const rows = rowCount(layout);
+  const seatW = Math.min(MAX_SEAT_W, (pageW - 2 * LAYOUT_MARGIN - COLUMN_GAP * (layout.length - 1)) / seatsAcross(layout));
 
   const minRowH = splitRolls ? 15 : 11.3;
   const height = pageH - 2 * LAYOUT_MARGIN - HEADER_H - COLUMN_LABEL_H;
   const rowsPerPage = Math.min(rows, Math.floor(height / minRowH));
   const rowH = Math.min(MAX_ROW_H, height / rowsPerPage);
 
-  const students = layout.flat().flatMap((b) => b.seats.filter((s) => s !== null));
+  const students = layout.flatMap((c) => c.benches).flatMap((b) => b.seats.filter((s) => s !== null));
   const longest = (texts: string[]) => Math.max(1, ...texts.map((t) => t.length));
   // Widest font that keeps this many characters inside a seat
   const fontFor = (chars: number, emPerChar: number) => (seatW - 2) / (chars * emPerChar * MM_PER_PT);
@@ -105,7 +113,7 @@ function fitOn(layout: BenchLayout, landscape: boolean, splitRolls: boolean): La
 // smaller print, though not print too small to read, and landscape is taken when it makes no difference.
 export function fitLayout(layout: BenchLayout): LayoutFit {
   const score = (f: LayoutFit) =>
-    f.rollFont - 3 * Math.max(0, 7 - f.rollFont) - (f.splitRolls ? 2 : 0) - (f.rowsPerPage < layout[0].length ? 3 : 0) + (f.landscape ? 0.1 : 0);
+    f.rollFont - 3 * Math.max(0, 7 - f.rollFont) - (f.splitRolls ? 2 : 0) - (f.rowsPerPage < rowCount(layout) ? 3 : 0) + (f.landscape ? 0.1 : 0);
   return [true, false]
     .flatMap((landscape) => [fitOn(layout, landscape, false), fitOn(layout, landscape, true)])
     .reduce((best, f) => (score(f) > score(best) ? f : best));
@@ -114,8 +122,8 @@ export function fitLayout(layout: BenchLayout): LayoutFit {
 // The same picture cut into pages, front of the room first.
 export function layoutPages(layout: BenchLayout, rowsPerPage: number): BenchLayout[] {
   const pages: BenchLayout[] = [];
-  for (let from = 0; from < layout[0].length; from += rowsPerPage) {
-    pages.push(layout.map((column) => column.slice(from, from + rowsPerPage)));
+  for (let from = 0; from < rowCount(layout); from += rowsPerPage) {
+    pages.push(layout.map((c) => ({ ...c, benches: c.benches.slice(from, from + rowsPerPage) })));
   }
   return pages;
 }

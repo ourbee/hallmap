@@ -3,20 +3,23 @@
  * https://github.com/ourbee
  */
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
 import type { BenchConfig, Room } from '../../types';
 import { makeId } from '../../lib/id';
 import { addRooms, parseRoomsCsv, replaceRooms, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
 import { roomCapacity } from '../../lib/allocate';
+import { benchColumns, columnsToText, evenColumns } from '../../lib/benches';
 import { validateRooms } from '../../lib/validate';
+import { ColumnStrip } from '../ColumnStrip';
 import { FileDrop } from '../FileDrop';
 
 export function RoomsStep() {
   const { state, update } = useStore();
   const [replaceOnUpload, setReplaceOnUpload] = useState(true);
   const [uploadMsg, setUploadMsg] = useState<string[]>([]);
+  const [adjusting, setAdjusting] = useState<string | null>(null); // room whose columns are open
 
   const setRoom = (id: string, patch: Partial<Room>) =>
     update({ rooms: state.rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
@@ -40,6 +43,13 @@ export function RoomsStep() {
     setRoom(room.id, { bench: bench.benchCount || bench.seatsPerBench || bench.columns ? bench : null });
   };
 
+  // Columns left equal need no list of their own, so the plain boxes work again.
+  const doneAdjusting = (room: Room) => {
+    const { bench } = room;
+    if (bench?.uneven && columnsToText(bench.uneven) === columnsToText(evenColumns(bench))) setBench(room, { uneven: undefined });
+    setAdjusting(null);
+  };
+
   const onUpload = async (file: File) => {
     const text = await file.text();
     const { rooms, errors } = parseRoomsCsv(text);
@@ -61,6 +71,7 @@ export function RoomsStep() {
       <p className="hint">
         One row per room. Columns marked <span className="required">*</span> must be filled in. Fill in the benches only if you also want a plan of who sits on which bench.
         Add the bench columns to have that plan drawn as a picture of the room.
+        If the columns differ, use “Adjust columns” under that box.
       </p>
 
       <div className="stat-row">
@@ -137,61 +148,92 @@ export function RoomsStep() {
           </tr>
         </thead>
         <tbody>
-          {state.rooms.map((r) => (
-            <tr key={r.id}>
-              <td style={{ width: 110 }}>
-                <input type="text" required value={r.number} onChange={(e) => setRoom(r.id, { number: e.target.value })} />
-              </td>
-              <td style={{ width: 100 }}>
-                <input
-                  type="number"
-                  required
-                  min={0}
-                  value={r.capacity || ''}
-                  onChange={(e) => setRoom(r.id, { capacity: parseInt(e.target.value, 10) || 0 })}
-                />
-              </td>
-              <td>
-                <input type="text" value={r.building} onChange={(e) => setRoom(r.id, { building: e.target.value })} />
-              </td>
-              <td style={{ width: 110 }}>
-                <input
-                  type="number"
-                  min={0}
-                  value={r.bench?.benchCount || ''}
-                  placeholder="—"
-                  onChange={(e) => setBench(r, { benchCount: parseInt(e.target.value, 10) || 0 })}
-                />
-              </td>
-              <td style={{ width: 120 }}>
-                <input
-                  type="number"
-                  min={0}
-                  value={r.bench?.seatsPerBench || ''}
-                  placeholder="—"
-                  onChange={(e) => setBench(r, { seatsPerBench: parseInt(e.target.value, 10) || 0 })}
-                />
-              </td>
-              <td style={{ width: 120 }}>
-                <input
-                  type="number"
-                  min={0}
-                  aria-label={`Bench columns in room ${r.number}`}
-                  value={r.bench?.columns || ''}
-                  placeholder={r.bench ? '— (list)' : '—'}
-                  onChange={(e) => setBench(r, { columns: parseInt(e.target.value, 10) || undefined })}
-                />
-              </td>
-              <td style={{ width: 70, textAlign: 'center' }}>
-                <input type="checkbox" checked={r.active} onChange={(e) => setRoom(r.id, { active: e.target.checked })} />
-              </td>
-              <td style={{ width: 60 }}>
-                <button className="btn small danger" aria-label={`Remove room ${r.number}`} onClick={() => removeRoom(r)}>
-                  ✕
-                </button>
-              </td>
-            </tr>
-          ))}
+          {state.rooms.map((r) => {
+            const uneven = r.bench?.uneven;
+            const columns = uneven ?? benchColumns(r);
+            const seatKinds = new Set(uneven?.map((c) => c.seats));
+            return (
+              <Fragment key={r.id}>
+                <tr>
+                  <td style={{ width: 110 }}>
+                    <input type="text" required value={r.number} onChange={(e) => setRoom(r.id, { number: e.target.value })} />
+                  </td>
+                  <td style={{ width: 100 }}>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      value={r.capacity || ''}
+                      onChange={(e) => setRoom(r.id, { capacity: parseInt(e.target.value, 10) || 0 })}
+                    />
+                  </td>
+                  <td>
+                    <input type="text" value={r.building} onChange={(e) => setRoom(r.id, { building: e.target.value })} />
+                  </td>
+                  <td style={{ width: 110 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={Boolean(uneven)}
+                      value={(uneven ? uneven.reduce((n, c) => n + c.benches, 0) : r.bench?.benchCount) || ''}
+                      placeholder="—"
+                      onChange={(e) => setBench(r, { benchCount: parseInt(e.target.value, 10) || 0 })}
+                    />
+                  </td>
+                  <td style={{ width: 120 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={Boolean(uneven)}
+                      value={(uneven ? seatKinds.size === 1 && uneven[0].seats : r.bench?.seatsPerBench) || ''}
+                      placeholder={uneven ? 'mixed' : '—'}
+                      onChange={(e) => setBench(r, { seatsPerBench: parseInt(e.target.value, 10) || 0 })}
+                    />
+                  </td>
+                  <td style={{ width: 120 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label={`Bench columns in room ${r.number}`}
+                      disabled={Boolean(uneven)}
+                      value={uneven?.length ?? (r.bench?.columns || '')}
+                      placeholder={r.bench ? '— (list)' : '—'}
+                      onChange={(e) => setBench(r, { columns: parseInt(e.target.value, 10) || undefined })}
+                    />
+                    {columns && adjusting !== r.id && (
+                      <button className="link-btn" onClick={() => setAdjusting(r.id)} aria-label={`Adjust columns in room ${r.number}`}>
+                        Adjust columns
+                      </button>
+                    )}
+                  </td>
+                  <td style={{ width: 70, textAlign: 'center' }}>
+                    <input type="checkbox" checked={r.active} onChange={(e) => setRoom(r.id, { active: e.target.checked })} />
+                  </td>
+                  <td style={{ width: 60 }}>
+                    <button className="btn small danger" aria-label={`Remove room ${r.number}`} onClick={() => removeRoom(r)}>
+                      ✕
+                    </button>
+                  </td>
+                </tr>
+                {columns && adjusting === r.id && (
+                  <tr>
+                    <td colSpan={8}>
+                      <ColumnStrip
+                        room={r}
+                        columns={columns}
+                        onChange={(next) => setBench(r, { uneven: next })}
+                        onEven={() => {
+                          setBench(r, { uneven: undefined });
+                          setAdjusting(null);
+                        }}
+                        onDone={() => doneAdjusting(r)}
+                      />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
       </div>

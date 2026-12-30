@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { useStore } from '../../state/store';
 import type { Arrangement, BenchMode, Room, RoomPlan, SessionDraft, SubjectGroup } from '../../types';
 import { allocateRooms, buildBenchPlan, moveGroup, moveRoom, roomCapacity, withCurrentLabels } from '../../lib/allocate';
+import { describeBenches } from '../../lib/benches';
 import { layOutBenches } from '../../lib/benchLayout';
 import { bySession, groupSessions, sessionName } from '../../lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../../lib/validate';
@@ -271,7 +272,7 @@ function RoomCard({
         </span>
         {benchPlan && (
           <span className="muted">
-            {room.bench!.benchCount} benches × {room.bench!.seatsPerBench}
+            {describeBenches(room)}
           </span>
         )}
         <div className="spacer" />

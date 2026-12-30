@@ -4,7 +4,8 @@
  */
 
 import type { AllotmentRange, Room, RoomPlan, TopSheet } from '../types';
-import { benchSeats, roomCapacity } from './allocate';
+import { roomCapacity } from './allocate';
+import { benchSeats, describeBenches } from './benches';
 import { splitRoll } from './rollFormat';
 
 export interface Warning {
@@ -120,7 +121,7 @@ export function validateRooms(rooms: Room[]): Warning[] {
   if (half.length > 0) {
     warnings.push({
       level: 'warn',
-      message: `Room ${half.map((r) => r.number).join(', ')}: fill in both the benches and the seats per bench to get a bench plan.`,
+      message: `Room ${half.map((r) => r.number).join(', ')}: fill in both the benches and the seats per bench, in every column, to get a bench plan.`,
     });
   }
   const tight = rooms.filter((r) => r.active && (benchSeats(r) ?? Infinity) < r.capacity);
@@ -189,7 +190,7 @@ export function validatePlans(plans: RoomPlan[], rooms: Room[], sheets: TopSheet
     if (seats !== null && seated > seats && seats < room.capacity) {
       warnings.push({
         level: 'error',
-        message: `Room ${room.number}: ${seated} students, but its benches seat only ${seats} (${room.bench!.benchCount} × ${room.bench!.seatsPerBench}). ${seated - seats} would be missing from the bench plan.`,
+        message: `Room ${room.number}: ${seated} students, but its benches seat only ${seats} (${describeBenches(room)}). ${seated - seats} would be missing from the bench plan.`,
       });
     }
   }

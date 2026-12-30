@@ -7,7 +7,7 @@ import { useMemo, useState } from 'react';
 import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
 import type { CopyType, ExportContent, RollDisplay } from '../../types';
-import { benchSeats } from '../../lib/allocate';
+import { benchSeats } from '../../lib/benches';
 import { bySession, sessionId, sessionName } from '../../lib/sessions';
 import { buildAllSheetModels } from '../../lib/exportModel';
 import type { SheetModel, SheetOptions } from '../../lib/exportModel';

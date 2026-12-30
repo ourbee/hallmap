@@ -10,10 +10,11 @@ import {
   COLUMN_GAP,
   COLUMN_LABEL_H,
   LAYOUT_MARGIN,
-  columnLetter,
   fitLayout,
   layoutPages,
+  rowCount,
   seatRollLines,
+  seatsAcross,
 } from './benchLayout';
 import type { BenchLayout, LayoutFit } from './benchLayout';
 import type { SheetModel } from './exportModel';
@@ -202,23 +203,27 @@ function drawRoomPage(doc: jsPDF, m: SheetModel, layout: BenchLayout, fit: Layou
     y += 9;
   }
 
-  const benchW = seatW * layout[0][0].seats.length;
-  const x0 = (pageW - layout.length * benchW - (layout.length - 1) * COLUMN_GAP) / 2;
+  // Left edge of every column; a column is as wide as its benches
+  let x0 = (pageW - seatW * seatsAcross(layout) - (layout.length - 1) * COLUMN_GAP) / 2;
+  const columns = layout.map((column) => {
+    const placed = { ...column, x: x0, width: seatW * column.seats };
+    x0 += placed.width + COLUMN_GAP;
+    return placed;
+  });
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  layout.forEach((_, c) =>
-    doc.text(`Column ${columnLetter(c)}`, x0 + c * (benchW + COLUMN_GAP) + benchW / 2, y + 2.6, { align: 'center' }),
-  );
+  for (const c of columns) {
+    if (c.benches.length > 0) doc.text(`Column ${c.letter}`, c.x + c.width / 2, y + 2.6, { align: 'center' });
+  }
   y += COLUMN_LABEL_H;
   // A long name above may have taken more than the usual space
-  const rowH = Math.min(fit.rowH, (pageH - LAYOUT_MARGIN - y) / layout[0].length);
+  const rowH = Math.min(fit.rowH, (pageH - LAYOUT_MARGIN - y) / rowCount(layout));
   const boxH = rowH - BENCH_LABEL_H - BENCH_GAP;
   const lineH = fit.rollFont * 0.3528 * 1.15;
   const codeH = fit.codeFont * 0.3528 * 1.15;
 
-  layout.forEach((column, c) =>
-    column.forEach((bench, row) => {
-      const x = x0 + c * (benchW + COLUMN_GAP);
+  columns.forEach(({ x, width: benchW, benches }) =>
+    benches.forEach((bench, row) => {
       const top = y + row * rowH + BENCH_LABEL_H;
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);

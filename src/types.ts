@@ -17,12 +17,21 @@ export interface ExamProfile {
   year: string;
 }
 
+// One column of benches, all with the same number of seats.
+export interface BenchColumn {
+  benches: number;
+  seats: number;
+}
+
 export interface BenchConfig {
   benchCount: number;
   seatsPerBench: number;
   // Columns the benches stand in, facing the board. When set, the bench plan
   // is drawn as a picture of the room; otherwise it is a list.
   columns?: number;
+  // Set when the columns differ from each other; it then replaces the three
+  // numbers above, which are kept for going back to equal columns.
+  uneven?: BenchColumn[];
 }
 
 export interface Room {
