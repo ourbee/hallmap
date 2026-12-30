@@ -10,7 +10,7 @@ import type { BenchConfig, Room } from '../../types';
 import { makeId } from '../../lib/id';
 import { addRooms, parseRoomsCsv, replaceRooms, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
 import { roomCapacity } from '../../lib/allocate';
-import { benchColumns, columnsToText, evenColumns } from '../../lib/benches';
+import { benchFromColumns, columnsToAdjust } from '../../lib/benches';
 import { validateRooms } from '../../lib/validate';
 import { ColumnStrip } from '../ColumnStrip';
 import { FileDrop } from '../FileDrop';
@@ -40,13 +40,15 @@ export function RoomsStep() {
 
   const setBench = (room: Room, patch: Partial<BenchConfig>) => {
     const bench = { benchCount: 0, seatsPerBench: 0, ...room.bench, ...patch };
-    setRoom(room.id, { bench: bench.benchCount || bench.seatsPerBench || bench.columns ? bench : null });
+    setRoom(room.id, { bench: bench.benchCount || bench.seatsPerBench || bench.columns || bench.uneven ? bench : null });
   };
 
-  // Columns left equal need no list of their own, so the plain boxes work again.
+  // Save the columns as shown. Boxes all left blank mean no bench plan; if only
+  // some are blank, the row keeps them and says what is missing.
   const doneAdjusting = (room: Room) => {
-    const { bench } = room;
-    if (bench?.uneven && columnsToText(bench.uneven) === columnsToText(evenColumns(bench))) setBench(room, { uneven: undefined });
+    const columns = columnsToAdjust(room);
+    if (columns.every((c) => c.benches > 0 && c.seats > 0)) setRoom(room.id, { bench: benchFromColumns(columns) });
+    else if (columns.every((c) => !c.benches && !c.seats)) setBench(room, { uneven: undefined });
     setAdjusting(null);
   };
 
@@ -71,7 +73,7 @@ export function RoomsStep() {
       <p className="hint">
         One row per room. Columns marked <span className="required">*</span> must be filled in. Fill in the benches only if you also want a plan of who sits on which bench.
         Add the bench columns to have that plan drawn as a picture of the room.
-        If the columns differ, use “Adjust columns” under that box.
+        Use “Adjust columns” to set the benches and seats of each column.
       </p>
 
       <div className="stat-row">
@@ -150,7 +152,6 @@ export function RoomsStep() {
         <tbody>
           {state.rooms.map((r) => {
             const uneven = r.bench?.uneven;
-            const columns = uneven ?? benchColumns(r);
             const seatKinds = new Set(uneven?.map((c) => c.seats));
             return (
               <Fragment key={r.id}>
@@ -200,7 +201,7 @@ export function RoomsStep() {
                       placeholder={r.bench ? '— (list)' : '—'}
                       onChange={(e) => setBench(r, { columns: parseInt(e.target.value, 10) || undefined })}
                     />
-                    {columns && adjusting !== r.id && (
+                    {adjusting !== r.id && (
                       <button className="link-btn" onClick={() => setAdjusting(r.id)} aria-label={`Adjust columns in room ${r.number}`}>
                         Adjust columns
                       </button>
@@ -215,17 +216,21 @@ export function RoomsStep() {
                     </button>
                   </td>
                 </tr>
-                {columns && adjusting === r.id && (
+                {adjusting === r.id && (
                   <tr>
                     <td colSpan={8}>
                       <ColumnStrip
                         room={r}
-                        columns={columns}
+                        columns={columnsToAdjust(r)}
                         onChange={(next) => setBench(r, { uneven: next })}
-                        onEven={() => {
-                          setBench(r, { uneven: undefined });
-                          setAdjusting(null);
-                        }}
+                        onEven={
+                          uneven &&
+                          (() => {
+                            const { benchCount, seatsPerBench, columns } = benchFromColumns(uneven);
+                            setRoom(r.id, { bench: { benchCount, seatsPerBench, columns } });
+                            setAdjusting(null);
+                          })
+                        }
                         onDone={() => doneAdjusting(r)}
                       />
                     </td>

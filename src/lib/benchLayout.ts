@@ -42,18 +42,40 @@ function spreadOut(students: BenchSeat[], seatCount: number): (BenchSeat | null)
 
 // A1 is at the front left. Numbers run to the back of a column and start again
 // from 1 at the front of the next. Null for a room without bench columns.
-export function layOutBenches(plan: BenchPlan | null, room: Room): BenchLayout | null {
+// Lines moved by hand are put in their new places.
+export function layOutBenches(plan: BenchPlan | null, room: Room, lineOrder?: number[][]): BenchLayout | null {
   const columns = benchColumns(room);
   if (!plan || !columns) return null;
   let from = 0;
-  return columns.map(({ benches, seats }, c) => ({
-    letter: columnLetter(c),
-    seats,
-    benches: plan.slice(from, (from += benches)).map((students, i) => ({
-      name: `${columnLetter(c)}${i + 1}`,
-      seats: spreadOut(students, seats),
-    })),
-  }));
+  return columns.map(({ benches, seats }, c) => {
+    const order = orderOf(lineOrder, c, seats);
+    return {
+      letter: columnLetter(c),
+      seats,
+      benches: plan.slice(from, (from += benches)).map((students, i) => {
+        const spread = spreadOut(students, seats);
+        return { name: `${columnLetter(c)}${i + 1}`, seats: order.map((line) => spread[line]) };
+      }),
+    };
+  });
+}
+
+// The saved order of a column's lines, or the usual one when there is none or
+// the benches have since been given another number of seats.
+function orderOf(lineOrder: number[][] | undefined, column: number, seats: number): number[] {
+  const usual = Array.from({ length: seats }, (_, i) => i);
+  const saved = lineOrder?.[column];
+  return saved?.length === seats && usual.every((i) => saved.includes(i)) ? saved : usual;
+}
+
+// Two lines of one column change places, on every bench of it.
+export function swapLines(layout: BenchLayout, lineOrder: number[][] | undefined, column: number, a: number, b: number) {
+  return layout.map(({ seats }, c) => {
+    if (c !== column) return lineOrder?.[c] ?? [];
+    const order = [...orderOf(lineOrder, c, seats)];
+    [order[a], order[b]] = [order[b], order[a]];
+    return order;
+  });
 }
 
 // --- Fitting the picture on A4 (all lengths in mm, fonts in pt) -----------

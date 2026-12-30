@@ -8,7 +8,7 @@ import { useStore } from '../../state/store';
 import type { Arrangement, BenchMode, Room, RoomPlan, SessionDraft, SubjectGroup } from '../../types';
 import { allocateRooms, buildBenchPlan, moveGroup, moveRoom, roomCapacity, withCurrentLabels } from '../../lib/allocate';
 import { describeBenches } from '../../lib/benches';
-import { layOutBenches } from '../../lib/benchLayout';
+import { layOutBenches, swapLines } from '../../lib/benchLayout';
 import { bySession, groupSessions, sessionName } from '../../lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../../lib/validate';
 import { RoomPicture } from '../RoomPicture';
@@ -101,6 +101,7 @@ export function ArrangeStep() {
       onMove={(gi, to) => setPlans(moveGroup(plans, plan.roomId, gi, to))}
       onMoveAll={(to) => setPlans(moveRoom(plans, plan.roomId, to))}
       onLock={(locked) => setPlans(plans.map((p) => (p.roomId === plan.roomId ? { ...p, locked } : p)))}
+      onLineOrder={(lineOrder) => setPlans(plans.map((p) => (p.roomId === plan.roomId ? { ...p, lineOrder } : p)))}
     />
   );
 
@@ -220,6 +221,7 @@ function RoomCard({
   onMove,
   onMoveAll,
   onLock,
+  onLineOrder,
 }: {
   plan: RoomPlan;
   plans: RoomPlan[];
@@ -228,6 +230,7 @@ function RoomCard({
   onMove: (groupIndex: number, toRoomId: string) => void;
   onMoveAll: (toRoomId: string) => void;
   onLock: (locked: boolean) => void;
+  onLineOrder: (lineOrder: number[][]) => void;
 }) {
   const room = rooms.find((r) => r.id === plan.roomId);
   const here = seatsTaken(plan);
@@ -256,7 +259,7 @@ function RoomCard({
   const seats = roomCapacity(room);
   const over = here > seats;
   const benchPlan = buildBenchPlan(plan, room, benchMode);
-  const layout = layOutBenches(benchPlan, room);
+  const layout = layOutBenches(benchPlan, room, plan.lineOrder);
   // An occupied room that could take everyone here, which would free this one.
   const mergeTarget =
     here > 0 && !plan.locked
@@ -291,7 +294,14 @@ function RoomCard({
         <details className="bench-details" style={{ marginTop: 8 }}>
           <summary>Bench plan</summary>
           {layout ? (
-            <RoomPicture layout={layout} subjects={[...new Set(plan.groups.map((g) => g.subjectCode))]} />
+            <>
+              <p className="muted drag-hint">Drag a line of seats sideways to swap it with another line in its column.</p>
+              <RoomPicture
+                layout={layout}
+                subjects={[...new Set(plan.groups.map((g) => g.subjectCode))]}
+                onSwap={(column, a, b) => onLineOrder(swapLines(layout, plan.lineOrder, column, a, b))}
+              />
+            </>
           ) : (
             benchPlan.map((bench, i) =>
               bench.length > 0 ? (

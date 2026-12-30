@@ -26,6 +26,25 @@ export function benchColumns(room: Room): BenchColumn[] | null {
   return filledIn(columns) ? columns : null;
 }
 
+// What "Adjust columns" opens with: the columns as they are, or else a guess of
+// three to correct, left blank where the benches are not known either.
+export function columnsToAdjust(room: Room): BenchColumn[] {
+  const { bench } = room;
+  if (bench?.uneven) return bench.uneven;
+  if (bench && bench.benchCount > 0) return evenColumns({ ...bench, columns: bench.columns || 3 });
+  return Array<BenchColumn>(bench?.columns || 3).fill({ benches: 0, seats: bench?.seatsPerBench ?? 0 });
+}
+
+// Equal columns need no list of their own; the three plain numbers say it all.
+export function benchFromColumns(columns: BenchColumn[]): BenchConfig {
+  const plain = {
+    benchCount: columns.reduce((n, c) => n + c.benches, 0),
+    seatsPerBench: Math.max(...columns.map((c) => c.seats)),
+    columns: columns.length,
+  };
+  return columnsToText(evenColumns(plain)) === columnsToText(columns) ? plain : { ...plain, uneven: columns };
+}
+
 // Seats on each bench, from the front of the first column to the back of the
 // last. Null while the bench details are not all filled in.
 export function benchSizes(room: Room): number[] | null {

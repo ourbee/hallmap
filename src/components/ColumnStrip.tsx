@@ -4,7 +4,6 @@
  */
 
 import type { BenchColumn, Room } from '../types';
-import { benchSeats } from '../lib/benches';
 import { columnLetter } from '../lib/benchLayout';
 
 // Opens under a room's row to set benches and seats column by column.
@@ -18,7 +17,7 @@ export function ColumnStrip({
   room: Room;
   columns: BenchColumn[];
   onChange: (columns: BenchColumn[]) => void;
-  onEven: () => void;
+  onEven?: () => void; // only for columns that are not equal now
   onDone: () => void;
 }) {
   const box = (key: keyof BenchColumn, name: string) =>
@@ -37,12 +36,15 @@ export function ColumnStrip({
       </td>
     ));
 
-  const seats = benchSeats(room);
+  const complete = columns.every((c) => c.benches > 0 && c.seats > 0);
+  const seats = complete ? columns.reduce((n, c) => n + c.benches * c.seats, 0) : null;
   let badge = 'amber';
   let total = 'Fill in every box';
   if (seats !== null && seats === room.capacity) {
     badge = 'green';
     total = `${seats} seats, same as the capacity`;
+  } else if (seats !== null && room.capacity <= 0) {
+    total = `${seats} seats. Fill in the capacity of the room too.`;
   } else if (seats !== null) {
     total = `${seats} seats, but the capacity is ${room.capacity}. ${Math.min(seats, room.capacity)} can be seated.`;
   }
@@ -50,7 +52,7 @@ export function ColumnStrip({
   return (
     <div className="column-strip">
       <div className="btn-row">
-        <strong>Room {room.number}, column by column</strong>
+        <strong>{room.number ? `Room ${room.number}` : 'This room'}, column by column</strong>
         <span className={`badge ${badge}`}>{total}</span>
       </div>
       <div className="table-wrap">
@@ -85,9 +87,11 @@ export function ColumnStrip({
         <button className="btn small" disabled={columns.length < 2} onClick={() => onChange(columns.slice(0, -1))}>
           Remove column {columnLetter(columns.length - 1)}
         </button>
-        <button className="btn small" onClick={onEven}>
-          Make columns equal again
-        </button>
+        {onEven && (
+          <button className="btn small" onClick={onEven}>
+            Make columns equal again
+          </button>
+        )}
       </div>
     </div>
   );

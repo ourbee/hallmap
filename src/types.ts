@@ -80,6 +80,9 @@ export interface RoomPlan {
   roomId: string;
   groups: SubjectGroup[];
   locked: boolean;
+  // Lines of seats moved by hand on the bench plan, column by column: [2, 1, 0]
+  // puts the third line first. Empty or missing for a column left as it was.
+  lineOrder?: number[][];
 }
 
 export type BenchMode = 'sequential' | 'interleave';

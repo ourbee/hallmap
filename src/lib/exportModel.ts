@@ -127,7 +127,7 @@ export function buildSheetModel(
     rollBlocks,
     total,
     benchPlan,
-    benchLayout: layOutBenches(benchPlan, room),
+    benchLayout: layOutBenches(benchPlan, room, plan.lineOrder),
     includeSeating: opts.content !== 'bench',
     showAttendance: opts.copyType === 'invigilator',
   };

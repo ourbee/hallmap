@@ -462,6 +462,29 @@ details.bench-details summary {
 .seat:first-child { border-left: none; }
 .seat strong { display: block; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .seat span { color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
+.drag-hint { margin: 8px 0 0; }
+.line-grips { display: grid; gap: 3px; margin-bottom: 4px; }
+.line-grip {
+  padding: 3px 0;
+  border: none;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.2;
+  cursor: grab;
+  touch-action: none; /* a finger on the grip drags the line, not the page */
+}
+.line-grip:hover { background: var(--primary-soft); color: var(--primary-dark); }
+.movable .seat { cursor: grab; user-select: none; -webkit-user-select: none; }
+.dragging .seat, .dragging .line-grip { cursor: grabbing; }
+.dragging .bench-seats { overflow: visible; }
+.dragging .line-grip, .dragging .seat { position: relative; }
+.dragging .lifted { z-index: 2; box-shadow: 0 2px 10px rgba(28, 36, 51, 0.28); }
+.dragging .seat.lifted.empty { background: var(--surface); }
+.dragging .giving-way { transition: transform 0.12s; }
+@media (pointer: coarse) { .line-grip { padding: 8px 0; } }
 .seat.empty { display: grid; place-items: center; color: var(--muted); }
 .tint-0 { background: #e8eefc; }
 .tint-1 { background: #e4f5ec; }

@@ -5,8 +5,8 @@ import { emptyState } from '../src/types';
 import { allocateRooms, buildBenchPlan, moveRoom, withCurrentLabels } from '../src/lib/allocate';
 import { buildAllSheetModels, printedNames } from '../src/lib/exportModel';
 import { addRooms, parseRoomsCsv, roomsToCsv } from '../src/lib/roomsCsv';
-import { columnLetter, fitLayout, layOutBenches, layoutPages } from '../src/lib/benchLayout';
-import { benchSeats, benchSizes, columnsFromText } from '../src/lib/benches';
+import { columnLetter, fitLayout, layOutBenches, layoutPages, swapLines } from '../src/lib/benchLayout';
+import { benchFromColumns, benchSeats, benchSizes, columnsFromText, columnsToAdjust } from '../src/lib/benches';
 import { groupSessions, sessionId, withoutRepeats } from '../src/lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../src/lib/validate';
 
@@ -260,6 +260,38 @@ test('uneven columns print in full and survive the CSV', () => {
   assert.deepEqual(columnsFromText('7 X 3; 7×2, 5*2'), [{ benches: 7, seats: 3 }, { benches: 7, seats: 2 }, { benches: 5, seats: 2 }]);
   const bad = parseRoomsCsv('Room Number\n9,30,,15,2,yes,3,7by3');
   assert.deepEqual([bad.errors.length, bad.rooms[0].bench?.columns], [1, 3]);
+});
+
+test('two lines of a column swap on every bench, and nothing else moves', () => {
+  const r = unevenRoom();
+  const sheets = [sheet('A', 20), sheet('B', 18), sheet('C', 8)];
+  const [plan] = allocateRooms([r], sheets);
+  const benches = buildBenchPlan(plan, r, 'interleave');
+  const before = layOutBenches(benches, r)!;
+  const lineOrder = swapLines(before, undefined, 2, 2, 0);
+  const after = layOutBenches(benches, r, lineOrder)!;
+  assert.deepEqual(after[2].benches.map((b) => b.seats), before[2].benches.map((b) => [...b.seats].reverse()));
+  assert.deepEqual([after[0], after[1], after[3]], [before[0], before[1], before[3]]);
+  assert.deepEqual(layOutBenches(benches, r, swapLines(after, lineOrder, 2, 0, 2)), before);
+  // An order saved for other benches is ignored rather than losing a seat
+  assert.deepEqual(layOutBenches(benches, r, [[1, 0], [2, 1, 0], [0, 0, 1], []]), before);
+
+  // It is printed, kept in a locked room and when students move, and dropped otherwise
+  const moved = { ...plan, lineOrder, locked: true };
+  const arrangement = { id: sessionId(sheets[0]), date: '05/09/2024', session: 'MORNING', timeSlot: '', benchMode: 'interleave' as const, roomPlans: [moved], generatedAt: 0 };
+  const state = { ...emptyState(), rooms: [r], topSheets: sheets, arrangements: [arrangement] };
+  assert.deepEqual(buildAllSheetModels(state, arrangement, { display: 'full', copyType: 'notice', content: 'both' })[0].benchLayout, after);
+  assert.deepEqual(allocateRooms([r], sheets, [moved])[0].lineOrder, lineOrder);
+  assert.equal(allocateRooms([r], sheets, [{ ...moved, locked: false }])[0].lineOrder, undefined);
+});
+
+test('columns can be adjusted in any room', () => {
+  assert.deepEqual(columnsToAdjust(room('1', 30)), Array(3).fill({ benches: 0, seats: 0 }));
+  assert.deepEqual(columnsToAdjust(room('1', 40, [20, 2])).map((c) => c.benches), [7, 7, 6]);
+  assert.deepEqual(columnsToAdjust(room('1', 40, [20, 2, 4])).length, 4);
+  const equal = columnsFromText('7x3 7x3 6x3')!;
+  assert.deepEqual(benchFromColumns(equal), { benchCount: 20, seatsPerBench: 3, columns: 3 });
+  assert.deepEqual(benchFromColumns(columnsFromText('7x3 5x3')!).uneven, [{ benches: 7, seats: 3 }, { benches: 5, seats: 3 }]);
 });
 
 test('bench columns survive the CSV, and older lists still load', () => {
