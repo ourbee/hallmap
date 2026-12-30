@@ -157,6 +157,10 @@ function Shell() {
       </div>
 
       <p className="footer-note">
+        <a className="suite-link" href="https://ourbee.github.io/college-suite/">
+          ← Return to College Suite
+        </a>
+        <br />
         Everything runs locally in your browser — no data is uploaded anywhere. Work is saved automatically on this
         device.
         <br />

@@ -528,6 +528,21 @@ details.bench-details summary {
   opacity: 0.8;
 }
 
+.footer-note .suite-link {
+  display: inline-block;
+  margin-bottom: 12px;
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.87rem;
+  text-decoration: none;
+}
+
+.footer-note .suite-link:hover {
+  border-color: var(--primary);
+}
+
 .footer-copyright {
   display: inline-block;
   margin-top: 2px;
