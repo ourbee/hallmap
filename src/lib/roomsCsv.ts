@@ -36,6 +36,7 @@ export function parseRoomsCsv(text: string): { rooms: Room[]; errors: string[] }
   const rooms: Room[] = [];
   const errors: string[] = [];
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const seen = new Set<string>();
   const start = /room number/i.test(lines[0] ?? '') ? 1 : 0;
 
   for (let i = start; i < lines.length; i++) {
@@ -47,6 +48,11 @@ export function parseRoomsCsv(text: string): { rooms: Room[]; errors: string[] }
       errors.push(`Row ${i + 1}: capacity "${capacity}" is not a valid number.`);
       continue;
     }
+    if (seen.has(roomKey(number))) {
+      errors.push(`Row ${i + 1}: room "${number.trim()}" is already listed above, so this row was skipped.`);
+      continue;
+    }
+    seen.add(roomKey(number));
     const benchCount = parseInt(benches, 10);
     const seatsPerBench = parseInt(seats, 10);
     const bench =
@@ -98,6 +104,19 @@ function splitCsvLine(line: string): string[] {
 }
 
 const roomKey = (number: string) => number.trim().toLowerCase();
+
+// Add an uploaded list to the current one. A room number already there is
+// updated in place rather than listed twice.
+export function addRooms(current: Room[], uploaded: Room[]): Room[] {
+  const byNumber = new Map(uploaded.map((r) => [roomKey(r.number), r]));
+  const merged = current.map((r) => {
+    const update = byNumber.get(roomKey(r.number));
+    if (!update) return r;
+    byNumber.delete(roomKey(r.number));
+    return { ...update, id: r.id };
+  });
+  return [...merged, ...byNumber.values()];
+}
 
 // Replace the room list but keep the identity of rooms that are still in it.
 // Seating plans point at a room by id, so a re-uploaded Room 101 has to stay

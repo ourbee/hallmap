@@ -7,6 +7,8 @@ import { useMemo, useState } from 'react';
 import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
 import type { CopyType, ExportContent, RollDisplay } from '../../types';
+import { benchSeats } from '../../lib/allocate';
+import { bySession, sessionId, sessionName } from '../../lib/sessions';
 import { buildAllSheetModels } from '../../lib/exportModel';
 import type { SheetModel, SheetOptions } from '../../lib/exportModel';
 import { validatePlans } from '../../lib/validate';
@@ -14,15 +16,24 @@ import { validatePlans } from '../../lib/validate';
 export function ExportStep() {
   const { state, update } = useStore();
   const [busy, setBusy] = useState('');
+  const [failed, setFailed] = useState('');
+  const arrangements = useMemo(() => [...state.arrangements].sort(bySession), [state.arrangements]);
 
   // Follows the session last worked on in Arrange automatically.
   const arrangement =
-    state.arrangements.find((a) => a.id === state.activeSessionId) ?? state.arrangements[0];
+    state.arrangements.find((a) => a.id === state.activeSessionId) ?? arrangements[0];
+
+  const hasBenchData = Boolean(
+    arrangement?.roomPlans.some((p) => {
+      const room = state.rooms.find((r) => r.id === p.roomId);
+      return room && benchSeats(room) !== null && p.groups.length > 0;
+    }),
+  );
 
   const opts: SheetOptions = {
     display: state.exportPrefs.rollDisplay,
     copyType: state.exportPrefs.copyType,
-    content: state.exportPrefs.content,
+    content: hasBenchData ? state.exportPrefs.content : 'seating',
   };
 
   const models = useMemo(
@@ -32,7 +43,8 @@ export function ExportStep() {
   );
 
   const [previewIndex, setPreviewIndex] = useState(0);
-  const preview = models[Math.min(previewIndex, Math.max(models.length - 1, 0))];
+  const shown = Math.min(previewIndex, Math.max(models.length - 1, 0));
+  const preview = models[shown];
 
   if (state.arrangements.length === 0) {
     return (
@@ -51,22 +63,29 @@ export function ExportStep() {
     ? `seating-${arrangement.date.replace(/\//g, '-')}-${arrangement.session.toLowerCase()}-${opts.copyType}${contentSuffix}`
     : 'seating';
 
+  const run = async (label: string, build: () => Promise<void> | void) => {
+    setBusy(label);
+    setFailed('');
+    try {
+      await build();
+    } catch (err) {
+      setFailed(`That file could not be made: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
   const exportPdf = async () => {
-    setBusy('Building PDF…');
     const { buildPdf } = await import('../../lib/exportPdf');
     saveAs(buildPdf(models), `${fileBase}.pdf`);
-    setBusy('');
   };
 
   const exportDocx = async () => {
-    setBusy('Building Word document…');
     const { buildDocx } = await import('../../lib/exportDocx');
     saveAs(await buildDocx(models), `${fileBase}.docx`);
-    setBusy('');
   };
 
   const exportZip = async () => {
-    setBusy('Building per-room files…');
     const [{ buildPdf }, { buildDocx }, { default: JSZip }] = await Promise.all([
       import('../../lib/exportPdf'),
       import('../../lib/exportDocx'),
@@ -79,11 +98,9 @@ export function ExportStep() {
       zip.file(`Room-${safe}.docx`, await buildDocx([m]));
     }
     saveAs(await zip.generateAsync({ type: 'blob' }), `${fileBase}-per-room.zip`);
-    setBusy('');
   };
 
   const exportJson = () => {
-    setBusy('Building JSON…');
     // Fixed options so the JSON always carries every room's full seating data,
     // independent of the copy/content/roll-display toggles above.
     const jsonModels = buildAllSheetModels(state, arrangement, {
@@ -102,45 +119,24 @@ export function ExportStep() {
     };
     const jsonName = `seating-${arrangement.date.replace(/\//g, '-')}-${arrangement.session.toLowerCase()}-rooms.json`;
     saveAs(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), jsonName);
-    setBusy('');
   };
 
   // The sheets are what gets printed, so a broken plan has to be said here too.
+  const sheets = state.topSheets.filter((s) => sessionId(s) === arrangement.id);
   const planErrors = validatePlans(
     arrangement.roomPlans,
     state.rooms,
-    state.topSheets.filter((s) => `${s.date}|${s.session}` === arrangement.id),
+    sheets,
   ).filter((w) => w.level === 'error');
-
-  const hasBenchData = arrangement
-    ? arrangement.roomPlans.some((p) => {
-        const room = state.rooms.find((r) => r.id === p.roomId);
-        return room?.bench && p.groups.length > 0;
-      })
-    : false;
 
   return (
     <>
       <div className="card">
         <h2>Export</h2>
-        <p className="hint">
-          Word output is fully editable; the PDF is print-ready. The <strong>invigilator copy</strong> carries the
-          blank Total Present / Total Absent / Signature rows for use inside the exam room; the{' '}
-          <strong>notice copy</strong> omits them, for posting outside the centre and outside each room.
-        </p>
-
-        {planErrors.map((w, i) => (
-          <div key={i} className="alert error">
-            {w.message} These sheets are not ready to print: check the Arrange step.
-          </div>
-        ))}
-
-        <div className="btn-row" style={{ marginBottom: 10 }}>
-          <span className="badge blue">
-            Session: {arrangement.date} — {arrangement.session}
-          </span>
-          {state.arrangements.length > 1 && (
+        <div className="btn-row" style={{ marginBottom: 12 }}>
+          {arrangements.length > 1 ? (
             <select
+              aria-label="Session"
               value={arrangement.id}
               onChange={(e) => {
                 update({ activeSessionId: e.target.value });
@@ -148,17 +144,65 @@ export function ExportStep() {
               }}
               style={{ maxWidth: 300 }}
             >
-              {state.arrangements.map((a) => (
+              {arrangements.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.date} — {a.session}
+                  {sessionName(a)}
                 </option>
               ))}
             </select>
+          ) : (
+            <strong>{sessionName(arrangement)}</strong>
           )}
+          <span className="muted">
+            {models.length} room sheet{models.length === 1 ? '' : 's'}
+          </span>
         </div>
 
+        {sheets.length === 0 ? (
+          <div className="alert error">
+            The top sheets for this session have been removed or moved to another date, so this arrangement is out of date.{' '}
+            <button
+              className="btn small danger"
+              onClick={() => update({ arrangements: state.arrangements.filter((a) => a.id !== arrangement.id) })}
+            >
+              Delete this arrangement
+            </button>
+          </div>
+        ) : (
+          planErrors.map((w, i) => (
+            <div key={i} className="alert error">
+              {w.message} Fix this in Arrange before printing.
+            </div>
+          ))
+        )}
+        {!arrangement.timeSlot && (
+          <div className="alert warn">No exam time is set, so the sheets show only the session. You can add it in Arrange.</div>
+        )}
+        {failed && <div className="alert error">{failed}</div>}
+
+        <div className="btn-row">
+          <button className="btn primary" onClick={() => void run('Building Word document…', exportDocx)} disabled={models.length === 0 || !!busy}>
+            ⬇ Word (editable)
+          </button>
+          <button className="btn primary" onClick={() => void run('Building PDF…', exportPdf)} disabled={models.length === 0 || !!busy}>
+            ⬇ PDF (to print)
+          </button>
+          <button className="btn" onClick={() => void run('Building per-room files…', exportZip)} disabled={models.length === 0 || !!busy}>
+            ⬇ One file per room (.zip)
+          </button>
+          <button
+            className="btn"
+            onClick={() => void run('Building JSON…', exportJson)}
+            disabled={models.length === 0 || !!busy}
+            title="Room-wise summary (room, strength, subjects) — upload straight into InvigiRoster"
+          >
+            ⬇ For InvigiRoster (.json)
+          </button>
+          {busy && <span className="progress-note">{busy}</span>}
+        </div>
+        <h3 style={{ marginTop: 20 }}>What to print</h3>
         <div className="btn-row" style={{ marginBottom: 10 }}>
-          <span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Copy for:</span>
+          <span className="opt-label">Copy for</span>
           <div className="radio-group">
             {(['invigilator', 'notice'] as CopyType[]).map((c) => (
               <button
@@ -178,7 +222,7 @@ export function ExportStep() {
         </div>
 
         <div className="btn-row" style={{ marginBottom: 10 }}>
-          <span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Include:</span>
+          <span className="opt-label">Include</span>
           <div className="radio-group">
             {(['both', 'seating', 'bench'] as ExportContent[]).map((c) => (
               <button
@@ -194,8 +238,8 @@ export function ExportStep() {
           </div>
         </div>
 
-        <div className="btn-row" style={{ marginBottom: 14 }}>
-          <span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Roll numbers:</span>
+        <div className="btn-row">
+          <span className="opt-label">Roll numbers</span>
           <div className="radio-group">
             {(['full', 'grouped'] as RollDisplay[]).map((d) => (
               <button
@@ -210,26 +254,6 @@ export function ExportStep() {
           </div>
         </div>
 
-        <div className="btn-row">
-          <button className="btn primary" onClick={() => void exportDocx()} disabled={models.length === 0 || !!busy}>
-            ⬇ Combined Word (.docx)
-          </button>
-          <button className="btn primary" onClick={() => void exportPdf()} disabled={models.length === 0 || !!busy}>
-            ⬇ Combined PDF
-          </button>
-          <button className="btn" onClick={() => void exportZip()} disabled={models.length === 0 || !!busy}>
-            ⬇ Per-room files (.zip)
-          </button>
-          <button
-            className="btn"
-            onClick={exportJson}
-            disabled={models.length === 0 || !!busy}
-            title="Room-wise summary (room, strength, subjects) — upload straight into InvigiRoster"
-          >
-            ⬇ JSON (for InvigiRoster)
-          </button>
-          {busy && <span className="progress-note">{busy}</span>}
-        </div>
       </div>
 
       {preview && (
@@ -237,13 +261,13 @@ export function ExportStep() {
           <div className="room-head" style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
             <h2 style={{ margin: 0 }}>Preview</h2>
             <div className="spacer" style={{ flex: 1 }} />
-            <button className="btn small" disabled={previewIndex <= 0} onClick={() => setPreviewIndex((i) => i - 1)}>
+            <button className="btn small" disabled={shown <= 0} onClick={() => setPreviewIndex(shown - 1)}>
               ← Prev
             </button>
             <span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-              Room {preview.roomNumber} ({previewIndex + 1} of {models.length})
+              Room {preview.roomNumber} ({shown + 1} of {models.length})
             </span>
-            <button className="btn small" disabled={previewIndex >= models.length - 1} onClick={() => setPreviewIndex((i) => i + 1)}>
+            <button className="btn small" disabled={shown >= models.length - 1} onClick={() => setPreviewIndex(shown + 1)}>
               Next →
             </button>
           </div>

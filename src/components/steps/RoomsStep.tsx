@@ -8,7 +8,9 @@ import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
 import type { Room } from '../../types';
 import { makeId } from '../../lib/id';
-import { parseRoomsCsv, replaceRooms, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
+import { addRooms, parseRoomsCsv, replaceRooms, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
+import { roomCapacity } from '../../lib/allocate';
+import { validateRooms } from '../../lib/validate';
 import { FileDrop } from '../FileDrop';
 
 export function RoomsStep() {
@@ -27,7 +29,11 @@ export function RoomsStep() {
       ],
     });
 
-  const removeRoom = (id: string) => update({ rooms: state.rooms.filter((r) => r.id !== id) });
+  const removeRoom = (room: Room) => {
+    const holds = state.arrangements.some((a) => a.roomPlans.some((p) => p.roomId === room.id && p.groups.length > 0));
+    if (holds && !window.confirm(`Room ${room.number} has students seated in it. Remove it? They will need another room.`)) return;
+    update({ rooms: state.rooms.filter((r) => r.id !== room.id) });
+  };
 
   const setBench = (room: Room, benchCount: number | null, seatsPerBench: number | null) => {
     if (!benchCount && !seatsPerBench) {
@@ -47,7 +53,7 @@ export function RoomsStep() {
     const { rooms, errors } = parseRoomsCsv(text);
     const msgs = [...errors];
     if (rooms.length > 0) {
-      update({ rooms: replaceOnUpload ? replaceRooms(state.rooms, rooms) : [...state.rooms, ...rooms] });
+      update({ rooms: replaceOnUpload ? replaceRooms(state.rooms, rooms) : addRooms(state.rooms, rooms) });
       msgs.unshift(`Imported ${rooms.length} room(s) from ${file.name}.`);
     } else {
       msgs.unshift(`No valid rooms found in ${file.name}.`);
@@ -55,18 +61,13 @@ export function RoomsStep() {
     setUploadMsg(msgs);
   };
 
-  const totalCapacity = state.rooms.filter((r) => r.active).reduce((n, r) => n + r.capacity, 0);
-  const benchSeatMismatch = state.rooms.filter(
-    (r) => r.active && r.bench && r.bench.benchCount * r.bench.seatsPerBench < r.capacity,
-  );
+  const totalCapacity = state.rooms.filter((r) => r.active).reduce((n, r) => n + roomCapacity(r), 0);
 
   return (
     <div className="card">
-      <h2>Room Master</h2>
+      <h2>Rooms</h2>
       <p className="hint">
-        Enter each usable room with its maximum seating capacity. Bench details are <strong>optional</strong> — fill
-        them only if you know how many benches a room has and how many candidates sit per bench; the app will then
-        also produce a bench-level plan for that room.
+        One row per room. Fill in the benches only if you also want a plan of who sits on which bench.
       </p>
 
       <div className="stat-row">
@@ -76,10 +77,12 @@ export function RoomsStep() {
         </div>
         <div className="stat">
           <div className="v">{totalCapacity}</div>
-          <div className="k">Total capacity</div>
+          <div className="k">Seats</div>
         </div>
       </div>
 
+      <details className="fold" open={state.rooms.length === 0}>
+      <summary>Upload or download the room list (CSV)</summary>
       <div className="btn-row" style={{ marginBottom: 14 }}>
         <button className="btn" onClick={() => saveAs(new Blob([roomsTemplateCsv()], { type: 'text/csv' }), 'room-master-template.csv')}>
           ⬇ Blank CSV template
@@ -102,6 +105,7 @@ export function RoomsStep() {
           <strong>Drop the filled CSV here</strong> or click to browse
         </FileDrop>
       </div>
+      </details>
 
       {uploadMsg.map((m, i) => (
         <div key={i} className={`alert ${/^Imported/.test(m) ? 'ok' : 'warn'}`}>
@@ -109,21 +113,21 @@ export function RoomsStep() {
         </div>
       ))}
 
-      {benchSeatMismatch.map((r) => (
-        <div key={r.id} className="alert warn">
-          Room {r.number}: bench seats ({r.bench!.benchCount} × {r.bench!.seatsPerBench} ={' '}
-          {r.bench!.benchCount * r.bench!.seatsPerBench}) are fewer than the room capacity ({r.capacity}).
+      {validateRooms(state.rooms).map((w, i) => (
+        <div key={i} className={`alert ${w.level}`}>
+          {w.message}
         </div>
       ))}
 
+      <div className="table-wrap">
       <table className="data">
         <thead>
           <tr>
             <th>Room No.</th>
             <th>Capacity</th>
             <th>Building / Floor</th>
-            <th>Benches (opt.)</th>
-            <th>Seats per bench (opt.)</th>
+            <th>Benches</th>
+            <th>Seats per bench</th>
             <th>Available</th>
             <th />
           </tr>
@@ -167,7 +171,7 @@ export function RoomsStep() {
                 <input type="checkbox" checked={r.active} onChange={(e) => setRoom(r.id, { active: e.target.checked })} />
               </td>
               <td style={{ width: 60 }}>
-                <button className="btn small danger" onClick={() => removeRoom(r.id)}>
+                <button className="btn small danger" aria-label={`Remove room ${r.number}`} onClick={() => removeRoom(r)}>
                   ✕
                 </button>
               </td>
@@ -175,6 +179,7 @@ export function RoomsStep() {
           ))}
         </tbody>
       </table>
+      </div>
 
       <div style={{ marginTop: 14 }}>
         <button className="btn primary" onClick={addRoom}>

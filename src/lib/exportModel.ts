@@ -4,7 +4,7 @@
  */
 
 import type { AppState, Arrangement, BenchPlan, CopyType, ExportContent, RollDisplay, Room, RoomPlan } from '../types';
-import { buildBenchPlan } from './allocate';
+import { buildBenchPlan, withCurrentLabels } from './allocate';
 import { rollLines } from './rollFormat';
 
 export interface RollBlock {
@@ -95,7 +95,7 @@ export function buildSheetModel(
 
 export function buildAllSheetModels(state: AppState, arrangement: Arrangement, opts: SheetOptions): SheetModel[] {
   const roomById = new Map(state.rooms.map((r) => [r.id, r]));
-  return arrangement.roomPlans
+  return withCurrentLabels(arrangement.roomPlans, state.topSheets)
     .filter((p) => p.groups.length > 0 && roomById.has(p.roomId))
     .map((p) => buildSheetModel(state, arrangement, p, roomById.get(p.roomId)!, opts))
     .filter((m) => m.includeSeating || m.benchPlan !== null);

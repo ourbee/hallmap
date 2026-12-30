@@ -4,6 +4,7 @@
  */
 
 import type { AllotmentRange, Room, RoomPlan, TopSheet } from '../types';
+import { benchSeats, roomCapacity } from './allocate';
 import { splitRoll } from './rollFormat';
 
 export interface Warning {
@@ -34,24 +35,36 @@ export function validateSession(
     }
   }
 
-  // Duplicates across sheets in the same session
-  const seen = new Map<string, string>();
+  // Duplicates across sheets, one message per pair of sheets
+  const owner = new Map<string, TopSheet>();
+  const shared = new Map<string, { names: string; rolls: string[] }>();
+  const name = (s: TopSheet) => s.subjectCode || s.sourceFile;
   for (const s of sheets) {
     for (const r of s.rolls) {
-      const prev = seen.get(r);
-      if (prev && prev !== s.id) {
-        warnings.push({ level: 'error', message: `Roll ${r} appears in more than one top sheet for this session.` });
+      const first = owner.get(r);
+      if (!first) {
+        owner.set(r, s);
+      } else if (first.id !== s.id) {
+        const key = `${first.id}|${s.id}`;
+        const entry = shared.get(key) ?? { names: `${name(first)} and ${name(s)}`, rolls: [] };
+        entry.rolls.push(r);
+        shared.set(key, entry);
       }
-      seen.set(r, s.id);
     }
+  }
+  for (const { names, rolls } of shared.values()) {
+    warnings.push({
+      level: 'error',
+      message: `${names} share ${rolls.length} roll number(s) in this session (${some(rolls)}). If the same top sheet was added twice, remove one.`,
+    });
   }
 
   const totalStudents = sheets.reduce((n, s) => n + s.rolls.length, 0);
-  const totalCapacity = rooms.filter((r) => r.active).reduce((n, r) => n + r.capacity, 0);
+  const totalCapacity = rooms.filter((r) => r.active).reduce((n, r) => n + roomCapacity(r), 0);
   if (totalStudents > totalCapacity) {
     warnings.push({
       level: 'error',
-      message: `Total students (${totalStudents}) exceed total active room capacity (${totalCapacity}).`,
+      message: `Total students (${totalStudents}) exceed the seats in the available rooms (${totalCapacity}).`,
     });
   }
 
@@ -77,6 +90,41 @@ export function validateSession(
     }
   }
 
+  return warnings;
+}
+
+export function validateRooms(rooms: Room[]): Warning[] {
+  const warnings: Warning[] = [];
+  const count = new Map<string, number>();
+  for (const r of rooms) {
+    const key = r.number.trim().toLowerCase();
+    if (key) count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  const twice = [...count].filter(([, n]) => n > 1).map(([k]) => k.toUpperCase());
+  if (twice.length > 0) {
+    warnings.push({
+      level: 'error',
+      message: `Room ${twice.join(', ')} is listed more than once. Students could be sent to the same room twice; keep one row for each.`,
+    });
+  }
+  const unnamed = rooms.filter((r) => r.active && !r.number.trim() && r.capacity > 0).length;
+  if (unnamed > 0) warnings.push({ level: 'error', message: `${unnamed} available room(s) have no room number.` });
+  const half = rooms.filter((r) => r.active && r.bench && benchSeats(r) === null);
+  if (half.length > 0) {
+    warnings.push({
+      level: 'warn',
+      message: `Room ${half.map((r) => r.number).join(', ')}: fill in both the benches and the seats per bench to get a bench plan.`,
+    });
+  }
+  const tight = rooms.filter((r) => r.active && (benchSeats(r) ?? Infinity) < r.capacity);
+  if (tight.length > 0) {
+    warnings.push({
+      level: 'warn',
+      message: `Fewer bench seats than capacity in ${tight
+        .map((r) => `Room ${r.number} (${benchSeats(r)} of ${r.capacity})`)
+        .join(', ')}. The benches set the limit there.`,
+    });
+  }
   return warnings;
 }
 
@@ -130,10 +178,11 @@ export function validatePlans(plans: RoomPlan[], rooms: Room[], sheets: TopSheet
     if (seated > room.capacity) {
       warnings.push({ level: 'error', message: `Room ${room.number} holds ${seated} students but capacity is ${room.capacity}.` });
     }
-    if (room.bench && seated > room.bench.benchCount * room.bench.seatsPerBench) {
+    const seats = benchSeats(room);
+    if (seats !== null && seated > seats && seats < room.capacity) {
       warnings.push({
-        level: 'warn',
-        message: `Room ${room.number}: ${seated} students exceed bench seats (${room.bench.benchCount} benches × ${room.bench.seatsPerBench}).`,
+        level: 'error',
+        message: `Room ${room.number}: ${seated} students, but its benches seat only ${seats} (${room.bench!.benchCount} × ${room.bench!.seatsPerBench}). ${seated - seats} would be missing from the bench plan.`,
       });
     }
   }

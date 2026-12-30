@@ -99,6 +99,11 @@ export interface ImportPrefs {
   rollExample: string;
 }
 
+export interface SessionDraft {
+  timeSlot: string;
+  benchMode: BenchMode;
+}
+
 export interface AppState {
   centre: CentreProfile;
   exam: ExamProfile;
@@ -108,6 +113,8 @@ export interface AppState {
   arrangements: Arrangement[];
   exportPrefs: ExportPrefs;
   importPrefs: ImportPrefs;
+  // Choices made for a session before its arrangement is generated.
+  sessionDrafts: Record<string, SessionDraft>;
   // Session last worked on in Arrange; Export follows it automatically.
   activeSessionId: string;
 }
@@ -128,5 +135,6 @@ export const emptyState = (): AppState => ({
   arrangements: [],
   exportPrefs: { rollDisplay: 'full', copyType: 'invigilator', content: 'both' },
   importPrefs: { rollExample: '' },
+  sessionDrafts: {},
   activeSessionId: '',
 });

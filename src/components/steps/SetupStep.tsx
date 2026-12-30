@@ -17,8 +17,7 @@ export function SetupStep() {
       <div className="card">
         <h2>Exam Centre</h2>
         <p className="hint">
-          Details of your examination centre. These appear at the top of every seating sheet. Uploading an
-          allotment letter in the Import step can fill these automatically.
+          Printed at the top of every seating sheet. An allotment letter uploaded in Import can fill this in.
         </p>
         <div className="field">
           <label>Centre name</label>
@@ -47,16 +46,19 @@ export function SetupStep() {
             onChange={(e) => setCentre({ address: e.target.value })}
           />
         </div>
-        <div className="grid-2">
+        <details className="fold">
+          <summary>Phone and zone (optional)</summary>
+          <div className="grid-2">
           <div className="field">
-            <label>Phone (optional)</label>
+            <label>Phone</label>
             <input type="text" value={state.centre.phone} onChange={(e) => setCentre({ phone: e.target.value })} />
           </div>
           <div className="field">
-            <label>Zone (optional)</label>
+            <label>Zone</label>
             <input type="text" value={state.centre.zone} onChange={(e) => setCentre({ zone: e.target.value })} />
           </div>
-        </div>
+          </div>
+        </details>
       </div>
 
       <div className="card">

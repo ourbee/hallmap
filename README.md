@@ -9,10 +9,12 @@ Live at https://ourbee.github.io/hallmap/
 ## What it does
 
 1. **Setup** — enter (or auto-fill) the exam centre profile and examination details.
-2. **Rooms** — enter each room's capacity; optionally add bench data (number of benches × seats per bench). A blank CSV template can be downloaded, filled and re-uploaded.
-3. **Import** — upload top-sheet PDFs. Each PDF may contain several subject sheets; each is detected separately, duplicate copies are ignored, and every extracted field is editable before use. A scanned PDF can be run through OCR as a fallback, or a sheet can be typed in manually. Optionally upload the centre allotment letter: it fills in centre details and validates roll numbers against the allotted ranges.
-4. **Arrange** — sessions are grouped automatically by date + session. One click allocates all students using as few rooms as possible, keeping each subject in a single room and splitting a subject across rooms only when capacity forces it (for ease of script collection). Merge hints show when a whole room can be shifted into another's free seats. Move subject blocks between rooms, lock rooms, and regenerate. Rooms with bench data get a bench-level plan with a choice of **keep subjects together** or **mix subjects per bench** (anti-copying interleave).
+2. **Rooms** — enter each room's capacity; optionally add bench data (number of benches × seats per bench). Where a room has fewer bench seats than its capacity, the benches set the limit. A blank CSV template can be downloaded, filled and re-uploaded.
+3. **Import** — upload top-sheet PDFs. Each PDF may contain several subject sheets; each is detected separately, duplicate copies are ignored (also when the same file is uploaded again), sheets are listed by session, and every extracted field is editable before use. A scanned PDF can be run through OCR as a fallback, or a sheet can be typed in manually. Optionally upload the centre allotment letter: it fills in centre details and validates roll numbers against the allotted ranges.
+4. **Arrange** — sessions are grouped automatically by date + session. One click allocates all students using as few rooms as possible, keeping each subject in a single room and splitting a subject across rooms only when capacity forces it (for ease of script collection). When a whole room fits into another's free seats, one button moves it. Move subject blocks between rooms, undo, lock rooms, and generate again. Rooms with bench data get a bench-level plan with a choice of **keep subjects together** or **mix subjects per bench** (neighbours sit for different papers, with seats left empty where there is room).
 5. **Export** — per-room seating sheets in editable **Word (.docx)** and print-ready **PDF**, combined or as one file per room (ZIP). Rooms with bench data get a Bench Plan annex page. Roll numbers print either in full or grouped by roll-code prefix with short serials.
+
+The **Data** menu saves everything to a backup file and restores it.
 
 ## Validation built in
 
@@ -20,7 +22,8 @@ Live at https://ourbee.github.io/hallmap/
 - duplicate roll numbers across sheets in a session
 - top-sheet centre code vs the active centre
 - roll numbers outside allotment ranges
-- session total vs total room capacity
+- session total vs total seats in the available rooms
+- a room listed twice, without a number, or with fewer bench seats than its capacity
 - room totals always reconciled against the session pool
 
 ## Development
@@ -29,6 +32,7 @@ Live at https://ourbee.github.io/hallmap/
 npm install
 npm run dev       # local dev server
 npm run build     # production build in dist/
+npm test          # seating logic checks, no sample files needed
 npx tsx scripts/test-parse.mts    # parser harness against sample PDFs (local paths)
 npx tsx scripts/test-export.mts   # export harness (writes test PDFs/DOCX)
 ```

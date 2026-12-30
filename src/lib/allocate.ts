@@ -5,9 +5,20 @@
 
 import type { BenchMode, BenchPlan, Room, RoomPlan, SubjectGroup, TopSheet } from '../types';
 
-export function roomCapacity(room: Room): number {
-  return room.capacity;
+// Seats on the benches, or null while the bench details are not both filled in.
+export function benchSeats(room: Room): number | null {
+  if (!room.bench || room.bench.benchCount <= 0 || room.bench.seatsPerBench <= 0) return null;
+  return room.bench.benchCount * room.bench.seatsPerBench;
 }
+
+// How many students can really be seated. Where the benches are known they set
+// the limit: anyone beyond them would be missing from the printed bench plan.
+export function roomCapacity(room: Room): number {
+  return Math.min(room.capacity, benchSeats(room) ?? Infinity);
+}
+
+// What a top sheet's block is called on the plans.
+export const sheetLabel = (s: Pick<TopSheet, 'subjectCode' | 'paper'>) => s.subjectCode || s.paper || 'SUBJECT';
 
 const byRoomNumber = (a: Room, b: Room) => a.number.localeCompare(b.number, undefined, { numeric: true });
 
@@ -45,7 +56,7 @@ export function allocateRooms(rooms: Room[], sheets: TopSheet[], lockedPlans: Ro
   const pool: SubjectGroup[] = sheets
     .map((s) => ({
       topSheetId: s.id,
-      subjectCode: s.subjectCode || s.paper || 'SUBJECT',
+      subjectCode: sheetLabel(s),
       rolls: s.rolls.filter((r) => !lockedRolls.has(r)),
     }))
     .filter((g) => g.rolls.length > 0);
@@ -53,7 +64,7 @@ export function allocateRooms(rooms: Room[], sheets: TopSheet[], lockedPlans: Ro
 
   // Fewest rooms: take the largest unlocked rooms until capacity covers everyone.
   const candidates = activeRooms.filter((r) => !lockedByRoom.has(r.id));
-  const byCapacityDesc = [...candidates].sort((a, b) => b.capacity - a.capacity || byRoomNumber(a, b));
+  const byCapacityDesc = [...candidates].sort((a, b) => roomCapacity(b) - roomCapacity(a) || byRoomNumber(a, b));
   const chosen: Room[] = [];
   let chosenCapacity = 0;
   for (const room of byCapacityDesc) {
@@ -113,6 +124,16 @@ export function allocateRooms(rooms: Room[], sheets: TopSheet[], lockedPlans: Ro
   });
 }
 
+// Plans remember the subject code they were made with. Show the one the top
+// sheet carries now, so a corrected code reaches the printed sheets.
+export function withCurrentLabels(plans: RoomPlan[], sheets: TopSheet[]): RoomPlan[] {
+  const label = new Map(sheets.map((s) => [s.id, sheetLabel(s)]));
+  return plans.map((p) => ({
+    ...p,
+    groups: p.groups.map((g) => ({ ...g, subjectCode: label.get(g.topSheetId) ?? g.subjectCode })),
+  }));
+}
+
 export function unassignedCount(sheets: TopSheet[], plans: RoomPlan[]): number {
   const total = sheets.reduce((n, s) => n + s.rolls.length, 0);
   const seated = plans.reduce((n, p) => n + p.groups.reduce((m, g) => m + g.rolls.length, 0), 0);
@@ -122,9 +143,10 @@ export function unassignedCount(sheets: TopSheet[], plans: RoomPlan[]): number {
 // --- Bench plans ---------------------------------------------------------
 
 // sequential: keep subject blocks together, fill bench by bench.
-// interleave: bench-mates get different subjects wherever possible (anti-copying).
+// interleave: bench-mates get different subjects wherever possible (anti-copying),
+// leaving seats empty when there is room to spare.
 export function buildBenchPlan(plan: RoomPlan, room: Room, mode: BenchMode): BenchPlan | null {
-  if (!room.bench || room.bench.benchCount <= 0 || room.bench.seatsPerBench <= 0) return null;
+  if (!room.bench || benchSeats(room) === null) return null;
   const { benchCount, seatsPerBench } = room.bench;
 
   if (mode === 'sequential') {
@@ -136,29 +158,27 @@ export function buildBenchPlan(plan: RoomPlan, room: Room, mode: BenchMode): Ben
     return benches;
   }
 
-  // Interleave: greedy — for each seat on a bench, take the next student from the
-  // largest remaining subject queue whose subject isn't already on this bench.
-  const queues = plan.groups.map((g) => ({
-    subjectCode: g.subjectCode,
-    rolls: [...g.rolls],
-  }));
-  const benches: BenchPlan = [];
-  for (let b = 0; b < benchCount; b++) {
-    const bench: { roll: string; subjectCode: string }[] = [];
-    const onBench = new Set<string>();
-    for (let s = 0; s < seatsPerBench; s++) {
-      const candidates = queues.filter((q) => q.rolls.length > 0);
-      if (candidates.length === 0) break;
-      const fresh = candidates.filter((q) => !onBench.has(q.subjectCode));
-      const pool = fresh.length > 0 ? fresh : candidates;
-      pool.sort((a, b2) => b2.rolls.length - a.rolls.length);
-      const pick = pool[0];
-      bench.push({ roll: pick.rolls.shift()!, subjectCode: pick.subjectCode });
-      onBench.add(pick.subjectCode);
-    }
-    benches.push(bench);
-  }
+  // Interleave: take the subjects one after another, biggest first, and give
+  // every bench its first student before any bench gets its second. A subject
+  // then shares a bench with itself only if it has more students than there are
+  // benches. Uses no more benches than that takes.
+  const queue = [...plan.groups]
+    .sort((a, b) => b.rolls.length - a.rolls.length)
+    .flatMap((g) => g.rolls.map((roll) => ({ roll, subjectCode: g.subjectCode })));
+  const perSubject = new Map<string, number>();
+  for (const s of queue) perSubject.set(s.subjectCode, (perSubject.get(s.subjectCode) ?? 0) + 1);
+  const used = Math.min(benchCount, Math.max(Math.ceil(queue.length / seatsPerBench), ...perSubject.values(), 1));
+  const benches: BenchPlan = Array.from({ length: benchCount }, () => []);
+  queue.slice(0, used * seatsPerBench).forEach((s, i) => benches[i % used].push(s));
   return benches;
+}
+
+// Empty one room into another, block by block.
+export function moveRoom(plans: RoomPlan[], fromRoomId: string, toRoomId: string): RoomPlan[] {
+  const blocks = plans.find((p) => p.roomId === fromRoomId)?.groups.length ?? 0;
+  let next = plans;
+  for (let i = 0; i < blocks; i++) next = moveGroup(next, fromRoomId, 0, toRoomId);
+  return next;
 }
 
 // Move a whole subject group from one room plan to another (manual adjustment).

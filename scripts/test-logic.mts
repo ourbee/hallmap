@@ -1,0 +1,120 @@
+// Checks of the seating logic on made-up data. Run: npm test
+import assert from 'node:assert/strict';
+import type { Room, TopSheet } from '../src/types';
+import { allocateRooms, buildBenchPlan, moveRoom, withCurrentLabels } from '../src/lib/allocate';
+import { addRooms, parseRoomsCsv } from '../src/lib/roomsCsv';
+import { groupSessions, withoutRepeats } from '../src/lib/sessions';
+import { checkSeating, validatePlans, validateRooms, validateSession } from '../src/lib/validate';
+
+let failed = 0;
+function test(name: string, run: () => void) {
+  try {
+    run();
+    console.log(`ok    ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL  ${name}\n      ${(e as Error).message}`);
+  }
+}
+
+let nextId = 0;
+const sheet = (subjectCode: string, n: number, over: Partial<TopSheet> = {}): TopSheet => ({
+  id: `s${nextId++}`, subjectCode, paper: '', course: '', examName: '', date: '05/09/2024', session: 'MORNING',
+  centreCode: '', packetNo: '', expectedCount: n, sourceFile: 'a.pdf', sourcePage: 1,
+  rolls: Array.from({ length: n }, (_, i) => `232033-11-${subjectCode}${i + 1}`), ...over,
+});
+const room = (number: string, capacity: number, benches?: [number, number]): Room => ({
+  id: `r${number}`, number, capacity, building: '', active: true,
+  bench: benches ? { benchCount: benches[0], seatsPerBench: benches[1] } : null,
+});
+
+test('300 random sessions: everyone seated once, no room over its seats', () => {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let t = 0; t < 300; t++) {
+    const rooms = [34, 40, 46, 50, 60, 60, 67].map((c, i) => room(String(100 + i), c, i % 2 ? [15 + i, 2] : undefined));
+    const sheets: TopSheet[] = [];
+    let left = 60 + Math.floor(rnd() * 160);
+    while (left > 0) {
+      const n = Math.min(left, 1 + Math.floor(rnd() * 45));
+      sheets.push(sheet(`S${sheets.length}X`, n));
+      left -= n;
+    }
+    const plans = allocateRooms(rooms, sheets);
+    const { unseated, extra } = checkSeating(plans, rooms, sheets);
+    assert.deepEqual([unseated.length, extra.length, validatePlans(plans, rooms, sheets).length], [0, 0, 0]);
+    for (const p of plans) {
+      const r = rooms.find((x) => x.id === p.roomId)!;
+      const here = p.groups.reduce((n, g) => n + g.rolls.length, 0);
+      for (const mode of ['sequential', 'interleave'] as const) {
+        const benches = buildBenchPlan(p, r, mode);
+        if (benches) assert.equal(new Set(benches.flat().map((s) => s.roll)).size, here);
+      }
+    }
+  }
+});
+
+test('benches set the limit when there are fewer than the capacity', () => {
+  const rooms = [room('1', 30, [10, 2])];
+  const sheets = [sheet('ENG', 28)];
+  const plans = allocateRooms(rooms, sheets);
+  assert.equal(plans[0].groups[0].rolls.length, 20);
+  assert.ok(validatePlans(plans, rooms, sheets).some((w) => w.message.startsWith('8 student(s) are not seated')));
+});
+
+test('mixing never pairs a subject with itself while benches are free', () => {
+  const rooms = [room('1', 60, [30, 2])];
+  const [plan] = allocateRooms(rooms, [sheet('ENG', 25), sheet('HIS', 5)]);
+  for (const b of buildBenchPlan(plan, rooms[0], 'interleave')!) {
+    assert.equal(new Set(b.map((s) => s.subjectCode)).size, b.length);
+  }
+});
+
+test('the same sheet is not added twice, even under another code or file name', () => {
+  const a = sheet('ENG', 40);
+  const again = { ...a, id: 'again', subjectCode: 'ENGM', sourceFile: 'copy.pdf' };
+  assert.deepEqual(withoutRepeats([a], [again]), []);
+  assert.equal(withoutRepeats([], [a, sheet('HIS', 3)]).length, 2);
+});
+
+test('rolls shared by two sheets give one message', () => {
+  const a = sheet('ENG', 40);
+  assert.equal(validateSession([a, { ...a, id: 'b', subjectCode: 'HIS' }], [room('1', 100)], '', []).length, 1);
+});
+
+test('sessions are in calendar order', () => {
+  const sheets = [
+    sheet('A', 1, { date: '02/10/2024' }), sheet('B', 1, { session: 'AFTERNOON' }), sheet('C', 1),
+    sheet('D', 1, { date: '30/08/2024' }), sheet('E', 1, { date: '' }),
+  ];
+  assert.equal(groupSessions(sheets).map((s) => s.sheets[0].subjectCode).join(''), 'DCBAE');
+});
+
+test('a corrected subject code reaches the plan', () => {
+  const s = sheet('ENG', 5);
+  const plans = allocateRooms([room('1', 10)], [s]);
+  assert.equal(withCurrentLabels(plans, [{ ...s, subjectCode: 'ENGM' }])[0].groups[0].subjectCode, 'ENGM');
+});
+
+test('emptying a room moves every subject in it', () => {
+  const rooms = [room('1', 10), room('2', 40)];
+  const sheets = [sheet('A', 4), sheet('B', 4)];
+  const plans = [
+    { roomId: 'r1', locked: false, groups: sheets.map((s) => ({ topSheetId: s.id, subjectCode: s.subjectCode, rolls: s.rolls })) },
+    { roomId: 'r2', locked: false, groups: [] },
+  ];
+  const moved = moveRoom(plans, 'r1', 'r2');
+  assert.deepEqual(moved.map((p) => p.groups.length), [0, 2]);
+  assert.equal(checkSeating(moved, rooms, sheets).unseated.length, 0);
+});
+
+test('a room cannot be listed twice unnoticed', () => {
+  const { rooms, errors } = parseRoomsCsv('Room Number,Capacity\n101,30\n101,40\n');
+  assert.deepEqual([rooms.length, errors.length], [1, 1]);
+  const merged = addRooms([{ ...rooms[0], id: 'old' }], [{ ...rooms[0], id: 'new', capacity: 50 }]);
+  assert.deepEqual(merged.map((r) => [r.id, r.capacity]), [['old', 50]]);
+  assert.equal(validateRooms([room('7', 10), room('7', 10)]).length, 1);
+});
+
+console.log(failed ? `\n${failed} test(s) failed` : '\nAll tests passed');
+process.exit(failed ? 1 : 0);

@@ -13,7 +13,9 @@ import { parseTopSheetPages, parsePastedRolls } from '../../lib/parseTopSheet';
 import { parseAllotment } from '../../lib/parseAllotment';
 import { dayOfDate } from '../../lib/exportModel';
 import { splitRoll } from '../../lib/rollFormat';
+import { groupSessions, sessionName, withoutRepeats } from '../../lib/sessions';
 import { FileDrop } from '../FileDrop';
+import { FoldRow } from '../FoldRow';
 
 function textToPages(texts: string[]): PageLines[] {
   return texts.map((t) => {
@@ -22,11 +24,17 @@ function textToPages(texts: string[]): PageLines[] {
   });
 }
 
+interface Notice {
+  kind: 'ok' | 'warn' | 'error';
+  text: string;
+}
+
 export function ImportStep() {
   const { state, update } = useStore();
   const [busy, setBusy] = useState('');
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'warn' | 'error'; text: string } | null>(null);
-  const [ocrCandidate, setOcrCandidate] = useState<File | null>(null);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [ocrCandidates, setOcrCandidates] = useState<File[]>([]);
+  const [openId, setOpenId] = useState(''); // a sheet just added by hand
 
   const rollExample = state.importPrefs.rollExample;
 
@@ -37,13 +45,31 @@ export function ImportStep() {
 
   const setSheet = (id: string, patch: Partial<TopSheet>) =>
     update({ topSheets: state.topSheets.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
-  const removeSheet = (id: string) => update({ topSheets: state.topSheets.filter((s) => s.id !== id) });
+  const removeSheet = (sheet: TopSheet) => {
+    if (sheet.rolls.length > 0 && !window.confirm(`Remove ${sheet.subjectCode || 'this sheet'} (${sheet.rolls.length} roll numbers)?`)) return;
+    update((s) => ({ topSheets: s.topSheets.filter((x) => x.id !== sheet.id) }));
+  };
+
+  // Add what was read, leaving out sheets that are already here.
+  const addSheets = (added: TopSheet[], from: string): Notice[] => {
+    if (added.length === 0) return [];
+    const fresh = withoutRepeats(state.topSheets, added);
+    update((s) => ({ topSheets: [...s.topSheets, ...withoutRepeats(s.topSheets, added)] }));
+    const skipped = added.length - fresh.length;
+    const out: Notice[] = [];
+    if (fresh.length > 0) {
+      const rolls = fresh.reduce((n, s) => n + s.rolls.length, 0);
+      out.push({ kind: 'ok', text: `Read ${fresh.length} top sheet(s) with ${rolls} roll numbers${from}.` });
+    }
+    if (skipped > 0) out.push({ kind: 'warn', text: `${skipped} sheet(s) were already here and were not added again.` });
+    return out;
+  };
 
   const importTopSheets = async (files: File[]) => {
-    setNotice(null);
-    setOcrCandidate(null);
+    setNotices([]);
+    setOcrCandidates([]);
     const added: TopSheet[] = [];
-    let needsOcr: File | null = null;
+    const needsOcr: File[] = [];
     const errors: string[] = [];
 
     for (const file of files) {
@@ -61,7 +87,7 @@ export function ImportStep() {
           setBusy(`Reading ${file.name}…`);
           const pages = await extractPdfPages(await file.arrayBuffer());
           const sheets = parseTopSheetPages(pages, file.name, rollExample);
-          if (sheets.length === 0) needsOcr = file;
+          if (sheets.length === 0) needsOcr.push(file);
           added.push(...sheets);
         }
       } catch (err) {
@@ -69,22 +95,14 @@ export function ImportStep() {
       }
     }
     setBusy('');
-    if (added.length > 0) {
-      update({ topSheets: [...state.topSheets, ...added] });
-      setNotice({
-        kind: 'ok',
-        text: `Extracted ${added.length} top sheet(s), ${added.reduce((n, s) => n + s.rolls.length, 0)} roll numbers. Review below and correct anything the parser got wrong.`,
-      });
-    }
-    if (errors.length > 0) {
-      setNotice({ kind: 'error', text: errors.join(' ') });
-    } else if (needsOcr) {
-      setOcrCandidate(needsOcr);
-      setNotice({
-        kind: 'warn',
-        text: `${needsOcr.name}: no roll numbers found in the text layer — it may be a scanned copy. Try OCR below, or add a sheet manually.`,
-      });
-    }
+    setOcrCandidates(needsOcr);
+    setNotices([
+      ...errors.map((text): Notice => ({ kind: 'error', text })),
+      ...needsOcr.map(
+        (f): Notice => ({ kind: 'warn', text: `${f.name}: no roll numbers found. It may be a scan; try reading it with OCR below.` }),
+      ),
+      ...addSheets(added, ''),
+    ]);
   };
 
   const runOcr = async (file: File) => {
@@ -93,25 +111,26 @@ export function ImportStep() {
       const texts = await ocrPdfPages(await file.arrayBuffer(), setBusy);
       const sheets = parseTopSheetPages(textToPages(texts), `${file.name} (OCR)`, rollExample);
       setBusy('');
-      if (sheets.length > 0) {
-        update({ topSheets: [...state.topSheets, ...sheets] });
-        setNotice({ kind: 'ok', text: `OCR extracted ${sheets.length} sheet(s) from ${file.name}. OCR output needs careful review — check every field and roll number.` });
-        setOcrCandidate(null);
-      } else {
-        setNotice({ kind: 'error', text: `OCR could not find roll numbers in ${file.name}. Add the sheet manually below.` });
-      }
+      setNotices(
+        sheets.length > 0
+          ? addSheets(sheets, ` from ${file.name} by OCR. Check every field and roll number`)
+          : [{ kind: 'error', text: `OCR could not find roll numbers in ${file.name}. Add the sheet manually.` }],
+      );
+      if (sheets.length > 0) setOcrCandidates((c) => c.filter((f) => f !== file));
     } catch (err) {
       setBusy('');
-      setNotice({ kind: 'error', text: `OCR failed: ${err instanceof Error ? err.message : String(err)}` });
+      setNotices([{ kind: 'error', text: `OCR failed: ${err instanceof Error ? err.message : String(err)}` }]);
     }
   };
 
-  const addManualSheet = () =>
+  const addManualSheet = () => {
+    const id = makeId('ts-');
+    setOpenId(id);
     update({
       topSheets: [
         ...state.topSheets,
         {
-          id: makeId('ts-'),
+          id,
           subjectCode: '',
           paper: '',
           course: '',
@@ -127,6 +146,7 @@ export function ImportStep() {
         },
       ],
     });
+  };
 
   const importAllotment = async (file: File) => {
     setBusy(`Reading ${file.name}…`);
@@ -135,25 +155,29 @@ export function ImportStep() {
       const result = parseAllotment(pages, file.name);
       setBusy('');
       if (result.ranges.length === 0) {
-        setNotice({ kind: 'warn', text: `No allotment ranges found in ${file.name}.` });
+        setNotices([{ kind: 'warn', text: `No allotment ranges found in ${file.name}.` }]);
         return;
       }
-      const centre = { ...state.centre };
-      let centreFilled = false;
-      if (result.centre.name && !centre.name) { centre.name = result.centre.name; centreFilled = true; }
-      if (result.centre.code && !centre.code) { centre.code = result.centre.code; centreFilled = true; }
-      if (result.centre.phone && !centre.phone) { centre.phone = result.centre.phone; centreFilled = true; }
-      if (result.centre.zone && !centre.zone) { centre.zone = result.centre.zone; centreFilled = true; }
-      const exam = { ...state.exam };
-      if (result.examName && !exam.name) exam.name = result.examName;
-      update({ allotment: result.ranges, centre, exam });
-      setNotice({
+      const found = result.centre;
+      const centreFilled = (['name', 'code', 'phone', 'zone'] as const).some((k) => found[k] && !state.centre[k]);
+      update((s) => ({
+        allotment: result.ranges,
+        centre: {
+          ...s.centre,
+          name: s.centre.name || found.name || '',
+          code: s.centre.code || found.code || '',
+          phone: s.centre.phone || found.phone || '',
+          zone: s.centre.zone || found.zone || '',
+        },
+        exam: { ...s.exam, name: s.exam.name || result.examName || '' },
+      }));
+      setNotices([{
         kind: 'ok',
         text: `Loaded ${result.ranges.length} allotment range(s)${centreFilled ? ' and filled in centre details from the letter' : ''}. Roll numbers will now be validated against these ranges.`,
-      });
+      }]);
     } catch (err) {
       setBusy('');
-      setNotice({ kind: 'error', text: `Could not read ${file.name}: ${err instanceof Error ? err.message : String(err)}` });
+      setNotices([{ kind: 'error', text: `Could not read ${file.name}: ${err instanceof Error ? err.message : String(err)}` }]);
     }
   };
 
@@ -162,9 +186,8 @@ export function ImportStep() {
       <div className="card">
         <h2>Top Sheets</h2>
         <p className="hint">
-          Upload the top sheets for the papers being held on an exam day — PDFs, or photos/scans (which are read with
-          OCR). One PDF may contain several subject sheets; each is detected separately, and duplicate copies are
-          ignored. Everything extracted is editable below before you build the arrangement.
+          Upload the top sheets of any number of exam days, as PDFs, photos or scans. One file can hold several
+          sheets, and repeats are skipped.
         </p>
 
         <FileDrop
@@ -180,53 +203,75 @@ export function ImportStep() {
           <button className="btn" onClick={addManualSheet}>
             + Add a sheet manually
           </button>
-          {ocrCandidate && (
-            <button className="btn" onClick={() => void runOcr(ocrCandidate)}>
-              🔍 Run OCR on {ocrCandidate.name}
+          {ocrCandidates.map((file) => (
+            <button key={file.name} className="btn" disabled={!!busy} onClick={() => void runOcr(file)}>
+              Read {file.name} with OCR
             </button>
-          )}
-          <div className="field" style={{ marginBottom: 0, maxWidth: 280 }}>
+          ))}
+        </div>
+        <details className="fold" style={{ marginTop: 10 }}>
+          <summary>Roll numbers not being picked up?</summary>
+          <div className="field" style={{ maxWidth: 420 }}>
+            <label htmlFor="roll-example">Type one example; the next upload or paste will look for that pattern</label>
             <input
+              id="roll-example"
               type="text"
               value={rollExample}
-              placeholder="Roll number example (optional)"
-              title="If roll numbers are not detected automatically, paste one example roll number here (e.g. 232035-11-0026). Files parsed afterwards will use its pattern."
+              placeholder="e.g. 232035-11-0026"
               onChange={(e) => update({ importPrefs: { rollExample: e.target.value } })}
             />
           </div>
-          {totalRolls > 0 && (
-            <span className="badge green">
-              {totalRolls} roll number{totalRolls === 1 ? '' : 's'} identified from {pageCount} page
-              {pageCount === 1 ? '' : 's'} and {rollCodeCount} roll code{rollCodeCount === 1 ? '' : 's'}.
-            </span>
-          )}
-        </div>
-        <p className="hint" style={{ marginTop: 6, marginBottom: 0 }}>
-          If roll numbers aren't being picked up, type one example roll number (e.g. 232035-11-0026) in the box above —
-          the app will learn its pattern and use it for the next upload or paste.
-        </p>
+        </details>
 
         {busy && <p className="progress-note" style={{ marginTop: 10 }}>{busy}</p>}
-        {notice && <div className={`alert ${notice.kind === 'ok' ? 'ok' : notice.kind}`} style={{ marginTop: 10 }}>{notice.text}</div>}
-
-        {state.topSheets.map((s) => (
-          <SheetEditor
-            key={s.id}
-            sheet={s}
-            rollExample={rollExample}
-            onChange={(p) => setSheet(s.id, p)}
-            onRemove={() => removeSheet(s.id)}
-          />
+        {notices.map((n, i) => (
+          <div key={i} className={`alert ${n.kind}`} style={{ marginTop: 10 }}>
+            {n.text}
+          </div>
         ))}
       </div>
+
+      {state.topSheets.length > 0 && (
+        <div className="card">
+          <h2>Imported sheets</h2>
+          <p className="hint">
+            {totalRolls} roll number{totalRolls === 1 ? '' : 's'} from {pageCount} page{pageCount === 1 ? '' : 's'} and{' '}
+            {rollCodeCount} roll code{rollCodeCount === 1 ? '' : 's'}. Open a sheet to correct it.
+          </p>
+          {groupSessions(state.topSheets).map((g) => (
+            <section key={g.id} className="session-group">
+              <h3>
+                {sessionName(g)}
+                <span className="muted">
+                  {' '}
+                  {dayOfDate(g.date)} · {g.sheets.length} sheet{g.sheets.length === 1 ? '' : 's'},{' '}
+                  {g.sheets.reduce((n, s) => n + s.rolls.length, 0)} students
+                </span>
+              </h3>
+              {g.sheets.map((s) => (
+                <SheetEditor
+                  key={s.id}
+                  sheet={s}
+                  startOpen={s.id === openId}
+                  rollExample={rollExample}
+                  onChange={(p) => {
+                    setOpenId(s.id); // a new date moves the sheet to another group; keep it open
+                    setSheet(s.id, p);
+                  }}
+                  onRemove={() => removeSheet(s)}
+                />
+              ))}
+            </section>
+          ))}
+        </div>
+      )}
 
       <div className="card">
         <h2>
           Allotment Letter <span className="badge blue">optional</span>
         </h2>
         <p className="hint">
-          The centre-level allotment letter is used for reference and validation only: it fills in centre details and
-          lets the app warn you when an imported roll number falls outside your centre's allotted ranges.
+          Fills in the centre details, and warns you about roll numbers outside your centre's allotted ranges.
         </p>
         <FileDrop accept=".pdf,application/pdf" onFiles={(files) => void importAllotment(files[0])}>
           <strong>Drop the allotment PDF here</strong> or click to browse
@@ -240,7 +285,10 @@ export function ImportStep() {
           </div>
         )}
         {state.allotment.length > 0 && (
-          <table className="data" style={{ marginTop: 14 }}>
+          <details className="fold" style={{ marginTop: 10 }}>
+          <summary>See the ranges</summary>
+          <div className="table-wrap">
+          <table className="data">
             <thead>
               <tr>
                 <th>College</th>
@@ -266,6 +314,8 @@ export function ImportStep() {
               ))}
             </tbody>
           </table>
+          </div>
+          </details>
         )}
       </div>
     </>
@@ -285,11 +335,13 @@ function fromInputDate(value: string): string {
 
 function SheetEditor({
   sheet,
+  startOpen,
   rollExample,
   onChange,
   onRemove,
 }: {
   sheet: TopSheet;
+  startOpen: boolean;
   rollExample: string;
   onChange: (patch: Partial<TopSheet>) => void;
   onRemove: () => void;
@@ -297,6 +349,13 @@ function SheetEditor({
   const [rollText, setRollText] = useState<string | null>(null);
   const countMismatch = sheet.expectedCount !== null && sheet.expectedCount !== sheet.rolls.length;
   const day = dayOfDate(sheet.date);
+  const toCheck = [
+    !sheet.subjectCode && !sheet.paper && 'no subject code',
+    !sheet.date && 'no date',
+    !sheet.session && 'no session',
+    sheet.rolls.length === 0 && 'no roll numbers',
+    countMismatch && `sheet says ${sheet.expectedCount}`,
+  ].filter(Boolean);
 
   const commitRolls = (text: string) => {
     const rolls = parsePastedRolls(text, rollExample);
@@ -307,28 +366,16 @@ function SheetEditor({
   };
 
   return (
-    <div className="room-card" style={{ marginTop: 14 }}>
-      <div className="room-head">
-        <h3>{sheet.subjectCode || 'Untitled sheet'}</h3>
-        <span className={`badge ${countMismatch ? 'amber' : 'green'}`}>
-          {sheet.rolls.length} rolls
-          {sheet.expectedCount !== null ? ` / sheet says ${sheet.expectedCount}` : ''}
-        </span>
-        <span className="badge blue">
+    <FoldRow className="sheet-row" startOpen={startOpen} summary={<>
+        <strong>{sheet.subjectCode || 'Untitled sheet'}</strong>
+        <span>{sheet.paper}</span>
+        <span className="badge green">{sheet.rolls.length} students</span>
+        {toCheck.length > 0 && <span className="badge amber">Check: {toCheck.join(', ')}</span>}
+        <span className="source">
           {sheet.sourceFile}
-          {sheet.sourcePage ? ` · p.${sheet.sourcePage}` : ''}
+          {sheet.sourcePage ? `, p. ${sheet.sourcePage}` : ''}
         </span>
-        <div className="spacer" />
-        <button className="btn small danger" onClick={onRemove}>
-          Remove
-        </button>
-      </div>
-      {countMismatch && (
-        <div className="alert warn">
-          The sheet states {sheet.expectedCount} candidates but {sheet.rolls.length} roll numbers are listed. Check the
-          roll list below.
-        </div>
-      )}
+      </>}>
       <div className="grid-2">
         <div>
           <div className="grid-2">
@@ -353,6 +400,7 @@ function SheetEditor({
             <div className="field">
               <label>Session</label>
               <select value={sheet.session} onChange={(e) => onChange({ session: e.target.value })}>
+                {!sheet.session && <option value="">Choose…</option>}
                 <option value="MORNING">MORNING</option>
                 <option value="AFTERNOON">AFTERNOON</option>
                 <option value="EVENING">EVENING</option>
@@ -385,6 +433,9 @@ function SheetEditor({
           />
         </div>
       </div>
-    </div>
+      <button className="btn small danger" onClick={onRemove}>
+        Remove this sheet
+      </button>
+    </FoldRow>
   );
 }
