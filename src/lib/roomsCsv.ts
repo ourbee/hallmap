@@ -7,14 +7,14 @@ import type { Room } from '../types';
 import { makeId } from './id';
 
 export const ROOMS_CSV_HEADER =
-  'Room Number,Capacity,Building/Floor,Benches (optional),Seats per Bench (optional),Available (yes/no)';
+  'Room Number,Capacity,Building/Floor,Benches (optional),Seats per Bench (optional),Available (yes/no),Bench Columns (optional)';
 
 export function roomsTemplateCsv(): string {
   return [
     ROOMS_CSV_HEADER,
-    '101,30,Ground Floor,15,2,yes',
-    '102,24,Ground Floor,,,yes',
-    '201,40,First Floor,20,2,yes',
+    '101,30,Ground Floor,15,2,yes,3',
+    '102,24,Ground Floor,,,yes,',
+    '201,40,First Floor,20,2,yes,',
   ].join('\n');
 }
 
@@ -27,6 +27,7 @@ export function roomsToCsv(rooms: Room[]): string {
       r.bench?.benchCount ?? '',
       r.bench?.seatsPerBench ?? '',
       r.active ? 'yes' : 'no',
+      r.bench?.columns ?? '',
     ].join(','),
   );
   return [ROOMS_CSV_HEADER, ...lines].join('\n');
@@ -41,7 +42,7 @@ export function parseRoomsCsv(text: string): { rooms: Room[]; errors: string[] }
 
   for (let i = start; i < lines.length; i++) {
     const cols = splitCsvLine(lines[i]);
-    const [number, capacity, building = '', benches = '', seats = '', active = 'yes'] = cols;
+    const [number, capacity, building = '', benches = '', seats = '', active = 'yes', benchColumns = ''] = cols;
     if (!number?.trim()) continue;
     const cap = parseInt(capacity, 10);
     if (!Number.isFinite(cap) || cap <= 0) {
@@ -55,9 +56,10 @@ export function parseRoomsCsv(text: string): { rooms: Room[]; errors: string[] }
     seen.add(roomKey(number));
     const benchCount = parseInt(benches, 10);
     const seatsPerBench = parseInt(seats, 10);
+    const columns = parseInt(benchColumns, 10);
     const bench =
       Number.isFinite(benchCount) && benchCount > 0 && Number.isFinite(seatsPerBench) && seatsPerBench > 0
-        ? { benchCount, seatsPerBench }
+        ? { benchCount, seatsPerBench, ...(columns > 0 ? { columns } : {}) }
         : null;
     rooms.push({
       id: makeId('room-'),

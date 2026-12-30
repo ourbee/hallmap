@@ -4,7 +4,8 @@ import type { Room, TopSheet } from '../src/types';
 import { emptyState } from '../src/types';
 import { allocateRooms, buildBenchPlan, moveRoom, withCurrentLabels } from '../src/lib/allocate';
 import { buildAllSheetModels, printedNames } from '../src/lib/exportModel';
-import { addRooms, parseRoomsCsv } from '../src/lib/roomsCsv';
+import { addRooms, parseRoomsCsv, roomsToCsv } from '../src/lib/roomsCsv';
+import { fitLayout, layOutBenches, layoutPages } from '../src/lib/benchLayout';
 import { groupSessions, sessionId, withoutRepeats } from '../src/lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../src/lib/validate';
 
@@ -25,9 +26,9 @@ const sheet = (subjectCode: string, n: number, over: Partial<TopSheet> = {}): To
   centreCode: '', packetNo: '', expectedCount: n, sourceFile: 'a.pdf', sourcePage: 1,
   rolls: Array.from({ length: n }, (_, i) => `232033-11-${subjectCode}${i + 1}`), ...over,
 });
-const room = (number: string, capacity: number, benches?: [number, number]): Room => ({
+const room = (number: string, capacity: number, benches?: [number, number, number?]): Room => ({
   id: `r${number}`, number, capacity, building: '', active: true,
-  bench: benches ? { benchCount: benches[0], seatsPerBench: benches[1] } : null,
+  bench: benches ? { benchCount: benches[0], seatsPerBench: benches[1], columns: benches[2] } : null,
 });
 
 test('300 random sessions: everyone seated once, no room over its seats', () => {
@@ -132,6 +133,47 @@ test('B.A. and B.Sc. sheets with one subject code are told apart in print', () =
   const [m] = buildAllSheetModels(state, arrangement, { display: 'full', copyType: 'notice', content: 'seating' });
   assert.equal(m.examName, exam);
   assert.deepEqual([...m.subjects].sort(), ['MECO B.A. (19)', 'MECO B.Sc. (1)', 'MPHI (4)']);
+});
+
+test('mixed subjects run in roll order from the front', () => {
+  const rooms = [room('1', 66, [22, 3])];
+  const sheets = [sheet('A', 22), sheet('B', 20), sheet('C', 18)];
+  const benches = buildBenchPlan(allocateRooms(rooms, sheets)[0], rooms[0], 'interleave')!;
+  for (const s of sheets) {
+    assert.deepEqual(benches.flat().filter((x) => x.subjectCode === s.subjectCode).map((x) => x.roll), s.rolls);
+  }
+});
+
+test('benches fill the room column by column, 22 in 3 as 8 + 7 + 7', () => {
+  const r = room('311', 66, [22, 3, 3]);
+  const plan = buildBenchPlan(allocateRooms([r], [sheet('A', 64)])[0], r, 'sequential');
+  const layout = layOutBenches(plan, r)!;
+  assert.deepEqual(layout.map((c) => c.map((b) => b.no)), [
+    [1, 2, 3, 4, 5, 6, 7, 8], [9, 10, 11, 12, 13, 14, 15], [16, 17, 18, 19, 20, 21, 22],
+  ]);
+  assert.deepEqual(layout[2][6].seats.map((s) => s !== null), [true, false, false]);
+  assert.equal(layOutBenches(plan, room('311', 66, [22, 3])), null);
+  assert.equal(layOutBenches(plan, room('311', 66, [22, 3, 90]))!.length, 22);
+});
+
+test('every student is on the printed room pages, in legible print', () => {
+  for (const [benches, seats, columns] of [[22, 3, 3], [40, 2, 2], [60, 2, 1], [48, 3, 4], [30, 5, 3], [1, 1, 1]]) {
+    const n = benches * seats;
+    const r = room('1', n, [benches, seats, columns]);
+    const s = sheet('ENG', n, { rolls: Array.from({ length: n }, (_, i) => `232033-11-${String(i + 1).padStart(4, '0')}`) });
+    const layout = layOutBenches(buildBenchPlan(allocateRooms([r], [s])[0], r, 'sequential'), r)!;
+    const fit = fitLayout(layout);
+    const printed = layoutPages(layout, fit.rowsPerPage).flat(2).flatMap((b) => b.seats.map((x) => x?.roll));
+    assert.deepEqual([...printed].sort(), [...s.rolls].sort());
+    assert.ok(fit.rollFont >= 6.5, `${benches}x${seats} in ${columns}: ${fit.rollFont}pt`);
+  }
+});
+
+test('bench columns survive the CSV, and older lists still load', () => {
+  const list = [room('1', 66, [22, 3, 3]), room('2', 40, [20, 2]), room('3', 30)];
+  assert.deepEqual(parseRoomsCsv(roomsToCsv(list)).rooms.map((r) => r.bench?.columns), [3, undefined, undefined]);
+  const old = parseRoomsCsv('Room Number,Capacity,Building/Floor,Benches,Seats per Bench,Available\n9,30,,15,2,no').rooms[0];
+  assert.deepEqual([old.bench, old.active], [{ benchCount: 15, seatsPerBench: 2 }, false]);
 });
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll tests passed');

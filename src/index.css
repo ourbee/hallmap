@@ -403,6 +403,64 @@ details.bench-details summary {
 .bench-row .bn { font-weight: 700; min-width: 64px; color: var(--muted); }
 .bench-row .seats { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
 
+/* Bench plan drawn as a room */
+.room-picture { overflow-x: auto; padding: 10px 0 4px; }
+.room-picture .board {
+  width: 46%;
+  margin: 0 auto 12px;
+  padding: 5px;
+  border-radius: 6px;
+  background: #2f3b4d;
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+}
+.bench-columns { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 16px; }
+.bench { margin-bottom: 8px; }
+.bench-no { font-size: 0.72rem; font-weight: 700; color: var(--muted); }
+.bench-seats {
+  display: grid;
+  grid-template-columns: repeat(var(--seats), minmax(0, 1fr));
+  border: 1px solid #b9c3d3;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.seat {
+  min-height: 38px;
+  padding: 4px 2px;
+  border-left: 1px solid #d5dce7;
+  font-size: 0.67rem;
+  line-height: 1.3;
+  text-align: center;
+}
+.seat:first-child { border-left: none; }
+.seat strong { display: block; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.seat span { color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
+.seat.empty { display: grid; place-items: center; color: var(--muted); }
+.tint-0 { background: #e8eefc; }
+.tint-1 { background: #e4f5ec; }
+.tint-2 { background: #fdf3df; }
+.tint-3 { background: #f3e8fb; }
+.tint-4 { background: #fde9ec; }
+.tint-5 { background: #e2f4f7; }
+
+.sheet-preview.landscape { max-width: none; margin-top: 14px; font-family: Helvetica, Arial, sans-serif; }
+.sheet-preview.landscape .room-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin: 10px 0 4px;
+  padding: 6px 10px;
+  border: 1px solid #333;
+}
+.sheet-preview.landscape .board { background: none; color: inherit; border: 2px solid #333; border-radius: 0; }
+.sheet-preview.landscape .bench-no, .sheet-preview.landscape .seat span { color: inherit; }
+.sheet-preview.landscape .bench-seats { border-color: #333; border-radius: 0; }
+.sheet-preview.landscape .seat { border-color: #333; }
+
 .footer-note {
   color: var(--muted);
   font-size: 0.8rem;

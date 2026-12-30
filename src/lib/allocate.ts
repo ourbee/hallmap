@@ -169,7 +169,24 @@ export function buildBenchPlan(plan: RoomPlan, room: Room, mode: BenchMode): Ben
   for (const s of queue) perSubject.set(s.subjectCode, (perSubject.get(s.subjectCode) ?? 0) + 1);
   const used = Math.min(benchCount, Math.max(Math.ceil(queue.length / seatsPerBench), ...perSubject.values(), 1));
   const benches: BenchPlan = Array.from({ length: benchCount }, () => []);
-  queue.slice(0, used * seatsPerBench).forEach((s, i) => benches[i % used].push(s));
+  const seated = queue.slice(0, used * seatsPerBench);
+  seated.forEach((s, i) => benches[i % used].push(s));
+
+  // That settles which subject sits where, but a subject dealt out from the
+  // middle of the room has its first rolls near the back. Hand each subject's
+  // seats out again from Bench 1, second seats on a bench coming last.
+  const seats = new Map<string, { bench: number; seat: number; nth: number }[]>();
+  benches.forEach((students, bench) =>
+    students.forEach(({ subjectCode }, seat) => {
+      const nth = students.slice(0, seat).filter((s) => s.subjectCode === subjectCode).length;
+      seats.set(subjectCode, [...(seats.get(subjectCode) ?? []), { bench, seat, nth }]);
+    }),
+  );
+  for (const [code, places] of seats) {
+    const inOrder = seated.filter((s) => s.subjectCode === code);
+    places.sort((a, b) => a.nth - b.nth || a.bench - b.bench);
+    places.forEach((p, i) => (benches[p.bench][p.seat] = inOrder[i]));
+  }
   return benches;
 }
 

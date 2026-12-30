@@ -8,15 +8,20 @@ import {
   BorderStyle,
   Document,
   HeadingLevel,
+  HeightRule,
   Packer,
+  PageOrientation,
   Paragraph,
   Table,
+  TableLayoutType,
   TableCell,
   TableRow,
   TextRun,
   VerticalAlign,
   WidthType,
 } from 'docx';
+import { BENCH_GAP, BENCH_LABEL_H, COLUMN_GAP, LAYOUT_MARGIN, fitLayout, layoutPages, seatRollLines } from './benchLayout';
+import type { BenchLayout, LayoutFit, PlacedBench } from './benchLayout';
 import type { SheetModel } from './exportModel';
 
 const LABEL_WIDTH = 28; // percent
@@ -126,7 +131,7 @@ function sheetChildren(m: SheetModel): (Paragraph | Table)[] {
 
   const children: (Paragraph | Table)[] = m.includeSeating ? [...heading, table] : [];
 
-  if (m.benchPlan) {
+  if (m.benchPlan && !m.benchLayout) {
     children.push(
       new Paragraph({
         spacing: { before: 300, after: 120 },
@@ -190,15 +195,155 @@ function sheetChildren(m: SheetModel): (Paragraph | Table)[] {
   return children;
 }
 
+// --- Bench plan drawn as a room, on a page of its own ---
+
+const LAYOUT_FONT = 'Arial';
+const twips = (mm: number) => Math.round(mm * 56.7);
+const halfPoints = (pt: number) => Math.floor(pt * 2);
+const noLine = { style: BorderStyle.NONE, size: 0, color: 'auto' };
+const line = { style: BorderStyle.SINGLE, size: 8, color: '000000' };
+const thinLine = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+const noBorders = { top: noLine, bottom: noLine, left: noLine, right: noLine };
+const noMargins = { top: 0, bottom: 0, left: 0, right: 0 };
+
+function layoutPara(text: string, size: number, opts: { bold?: boolean; align?: 'left' | 'center' | 'right'; after?: number } = {}) {
+  return new Paragraph({
+    alignment: opts.align ?? 'center',
+    spacing: { before: 0, after: opts.after ?? 0 },
+    children: [new TextRun({ text, bold: opts.bold, font: LAYOUT_FONT, size: halfPoints(size) })],
+  });
+}
+
+function roomPageChildren(m: SheetModel, layout: BenchLayout, fit: LayoutFit, continued: boolean): (Paragraph | Table)[] {
+  const width = twips(fit.pageW - 2 * LAYOUT_MARGIN);
+  const seats = layout[0][0].seats.length;
+  const seatW = twips(fit.seatW);
+  const gapW = twips(COLUMN_GAP);
+  const when = [m.dateDay, m.timeSlot].filter(Boolean).join(', ');
+
+  const roomCell = (text: string, share: number, align: 'left' | 'center' | 'right', bold: boolean) =>
+    new TableCell({
+      width: { size: Math.round(width * share), type: WidthType.DXA },
+      verticalAlign: VerticalAlign.CENTER,
+      margins: { top: 80, bottom: 80, left: 140, right: 140 },
+      children: [layoutPara(text, 11, { bold, align })],
+    });
+  const shares = [0.28, 0.54, 0.18];
+  const roomLine = new Table({
+    width: { size: width, type: WidthType.DXA },
+    columnWidths: shares.map((s) => Math.round(width * s)),
+    layout: TableLayoutType.FIXED,
+    borders: { top: line, bottom: line, left: line, right: line, insideHorizontal: noLine, insideVertical: noLine },
+    rows: [
+      new TableRow({
+        children: [
+          roomCell(`Room ${m.roomNoDisplay}${continued ? ' (contd.)' : ''}`, shares[0], 'left', true),
+          roomCell(when, shares[1], 'center', false),
+          roomCell(`Total: ${m.total}`, shares[2], 'right', true),
+        ],
+      }),
+    ],
+  });
+  const board = new Paragraph({
+    alignment: AlignmentType.CENTER,
+    spacing: { before: 200, after: 120 },
+    indent: { left: Math.round(width * 0.3), right: Math.round(width * 0.3) },
+    border: { top: line, bottom: line, left: line, right: line },
+    children: [new TextRun({ text: 'BLACKBOARD', bold: true, font: LAYOUT_FONT, size: 18 })],
+  });
+
+  const gapCell = () => new TableCell({ width: { size: gapW, type: WidthType.DXA }, borders: noBorders, children: [layoutPara('', 2)] });
+  const labelCells = (bench: PlacedBench | undefined) => [
+    new TableCell({
+      columnSpan: seats,
+      width: { size: seatW * seats, type: WidthType.DXA },
+      borders: noBorders,
+      margins: noMargins,
+      verticalAlign: VerticalAlign.BOTTOM,
+      children: [layoutPara(bench ? `Bench ${bench.no}` : '', 8, { bold: true, align: 'left' })],
+    }),
+  ];
+  const seatCells = (bench: PlacedBench | undefined) =>
+    Array.from({ length: seats }, (_, i) => {
+      const s = bench?.seats[i];
+      return new TableCell({
+        width: { size: seatW, type: WidthType.DXA },
+        borders: bench
+          ? { top: line, bottom: line, left: i === 0 ? line : thinLine, right: i === seats - 1 ? line : thinLine }
+          : noBorders,
+        margins: noMargins,
+        verticalAlign: VerticalAlign.CENTER,
+        children: s
+          ? [
+              ...seatRollLines(s.roll, fit.splitRolls).map((l) => layoutPara(l, fit.rollFont, { bold: true })),
+              layoutPara(s.subjectCode, fit.codeFont),
+            ]
+          : [layoutPara('', fit.codeFont)],
+      });
+    });
+  const row = (height: number, r: number, cells: (bench: PlacedBench | undefined) => TableCell[]) =>
+    new TableRow({
+      cantSplit: true,
+      height: { value: twips(height), rule: HeightRule.EXACT },
+      children: layout.flatMap((column, c) => [...(c > 0 ? [gapCell()] : []), ...cells(column[r])]),
+    });
+
+  const seatWidths = Array<number>(seats).fill(seatW);
+  const columnWidths = layout.flatMap((_, c) => (c > 0 ? [gapW, ...seatWidths] : seatWidths));
+  const benches = new Table({
+    alignment: AlignmentType.CENTER,
+    width: { size: columnWidths.reduce((a, b) => a + b, 0), type: WidthType.DXA },
+    columnWidths,
+    layout: TableLayoutType.FIXED,
+    borders: { ...noBorders, insideHorizontal: noLine, insideVertical: noLine },
+    rows: layout[0].flatMap((_, r) => [
+      row(BENCH_LABEL_H + BENCH_GAP, r, labelCells),
+      row(fit.rowH - BENCH_LABEL_H - BENCH_GAP, r, seatCells),
+    ]),
+  });
+
+  return [
+    layoutPara(m.centreName || 'Examination Centre', 14, { bold: true, after: 20 }),
+    layoutPara(m.examName, 10, { after: 80 }),
+    roomLine,
+    continued ? layoutPara('', 6) : board,
+    benches,
+    layoutPara('', 1), // Word wants a paragraph after a table
+  ];
+}
+
+function roomPageSections(m: SheetModel) {
+  if (!m.benchLayout) return [];
+  const fit = fitLayout(m.benchLayout);
+  const margin = twips(LAYOUT_MARGIN);
+  return layoutPages(m.benchLayout, fit.rowsPerPage).map((page, i) => ({
+    properties: {
+      page: {
+        margin: { top: margin, bottom: margin, left: margin, right: margin, header: 0, footer: 0 },
+        size: {
+          width: twips(210),
+          height: twips(297),
+          orientation: fit.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+        },
+      },
+    },
+    children: roomPageChildren(m, page, fit, i > 0),
+  }));
+}
+
 export async function buildDocx(models: SheetModel[]): Promise<Blob> {
   const doc = new Document({
     styles: { default: { document: { run: { font: FONT, size: 22 } } } },
-    sections: models.map((m) => ({
-      properties: {
-        page: { margin: { top: 720, bottom: 720, left: 900, right: 900 } },
-      },
-      children: sheetChildren(m),
-    })),
+    sections: models.flatMap((m) => {
+      const children = sheetChildren(m);
+      const sheet = {
+        properties: {
+          page: { margin: { top: 720, bottom: 720, left: 900, right: 900 } },
+        },
+        children,
+      };
+      return [...(children.length > 0 ? [sheet] : []), ...roomPageSections(m)];
+    }),
   });
   return Packer.toBlob(doc);
 }

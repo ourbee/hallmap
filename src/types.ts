@@ -20,6 +20,9 @@ export interface ExamProfile {
 export interface BenchConfig {
   benchCount: number;
   seatsPerBench: number;
+  // Columns the benches stand in, facing the board. When set, the bench plan
+  // is drawn as a picture of the room; otherwise it is a list.
+  columns?: number;
 }
 
 export interface Room {

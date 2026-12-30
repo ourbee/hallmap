@@ -12,6 +12,7 @@ import { bySession, sessionId, sessionName } from '../../lib/sessions';
 import { buildAllSheetModels } from '../../lib/exportModel';
 import type { SheetModel, SheetOptions } from '../../lib/exportModel';
 import { validatePlans } from '../../lib/validate';
+import { RoomPicture } from '../RoomPicture';
 
 export function ExportStep() {
   const { state, update } = useStore();
@@ -283,6 +284,26 @@ export function ExportStep() {
 
 function SheetPreview({ model: m }: { model: SheetModel }) {
   return (
+    <>
+      {(m.includeSeating || !m.benchLayout) && <PagePreview model={m} />}
+      {m.benchLayout && (
+        <div className="sheet-preview landscape">
+          <div className="c" style={{ fontWeight: 700, fontSize: '1.1rem' }}>{m.centreName || 'Examination Centre'}</div>
+          <div className="c">{m.examName}</div>
+          <div className="room-line">
+            <strong>Room {m.roomNoDisplay}</strong>
+            <span>{[m.dateDay, m.timeSlot].filter(Boolean).join(', ')}</span>
+            <strong>Total: {m.total}</strong>
+          </div>
+          <RoomPicture layout={m.benchLayout} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function PagePreview({ model: m }: { model: SheetModel }) {
+  return (
     <div className="sheet-preview">
       {m.includeSeating && (
         <>
@@ -348,7 +369,7 @@ function SheetPreview({ model: m }: { model: SheetModel }) {
           </table>
         </>
       )}
-      {m.benchPlan && (
+      {m.benchPlan && !m.benchLayout && (
         <>
           <div style={{ fontWeight: 700, marginTop: m.includeSeating ? 18 : 0 }} className={m.includeSeating ? '' : 'c'}>
             Bench Plan — Room {m.roomNumber}

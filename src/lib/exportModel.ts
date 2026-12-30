@@ -5,6 +5,8 @@
 
 import type { AppState, Arrangement, BenchPlan, CopyType, ExportContent, RollDisplay, Room, RoomPlan, TopSheet } from '../types';
 import { buildBenchPlan, sheetLabel, withCurrentLabels } from './allocate';
+import { layOutBenches } from './benchLayout';
+import type { BenchLayout } from './benchLayout';
 import { rollLines } from './rollFormat';
 import { sessionId } from './sessions';
 
@@ -33,6 +35,9 @@ export interface SheetModel {
   rollBlocks: RollBlock[];
   total: number;
   benchPlan: BenchPlan | null;
+  // The bench plan as a picture of the room, printed instead of the list for
+  // rooms whose bench columns are known.
+  benchLayout: BenchLayout | null;
   includeSeating: boolean;
   // Invigilator copies carry the blank Present/Absent/Signature rows;
   // notice copies (posted outside rooms for students) omit them.
@@ -104,6 +109,7 @@ export function buildSheetModel(
     rolls: g.rolls,
   }));
   const total = plan.groups.reduce((n, g) => n + g.rolls.length, 0);
+  const benchPlan = opts.content === 'seating' ? null : buildBenchPlan(plan, room, arrangement.benchMode);
   const timeSlot = [arrangement.session, arrangement.timeSlot].filter(Boolean).join(', ');
 
   return {
@@ -120,7 +126,8 @@ export function buildSheetModel(
     rollDisplay: opts.display,
     rollBlocks,
     total,
-    benchPlan: opts.content === 'seating' ? null : buildBenchPlan(plan, room, arrangement.benchMode),
+    benchPlan,
+    benchLayout: layOutBenches(benchPlan, room),
     includeSeating: opts.content !== 'bench',
     showAttendance: opts.copyType === 'invigilator',
   };

@@ -7,8 +7,10 @@ import { useMemo, useState } from 'react';
 import { useStore } from '../../state/store';
 import type { Arrangement, BenchMode, Room, RoomPlan, SessionDraft, SubjectGroup } from '../../types';
 import { allocateRooms, buildBenchPlan, moveGroup, moveRoom, roomCapacity, withCurrentLabels } from '../../lib/allocate';
+import { layOutBenches } from '../../lib/benchLayout';
 import { bySession, groupSessions, sessionName } from '../../lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../../lib/validate';
+import { RoomPicture } from '../RoomPicture';
 
 const seatsTaken = (plan: RoomPlan) => plan.groups.reduce((n, g) => n + g.rolls.length, 0);
 
@@ -253,6 +255,7 @@ function RoomCard({
   const seats = roomCapacity(room);
   const over = here > seats;
   const benchPlan = buildBenchPlan(plan, room, benchMode);
+  const layout = layOutBenches(benchPlan, room);
   // An occupied room that could take everyone here, which would free this one.
   const mergeTarget =
     here > 0 && !plan.locked
@@ -286,13 +289,17 @@ function RoomCard({
       {benchPlan && here > 0 && (
         <details className="bench-details" style={{ marginTop: 8 }}>
           <summary>Bench plan</summary>
-          {benchPlan.map((bench, i) =>
-            bench.length > 0 ? (
-              <div key={i} className="bench-row">
-                <span className="bn">Bench {i + 1}</span>
-                <span className="seats">{bench.map((s) => `${s.roll} (${s.subjectCode})`).join('   ')}</span>
-              </div>
-            ) : null,
+          {layout ? (
+            <RoomPicture layout={layout} subjects={[...new Set(plan.groups.map((g) => g.subjectCode))]} />
+          ) : (
+            benchPlan.map((bench, i) =>
+              bench.length > 0 ? (
+                <div key={i} className="bench-row">
+                  <span className="bn">Bench {i + 1}</span>
+                  <span className="seats">{bench.map((s) => `${s.roll} (${s.subjectCode})`).join('   ')}</span>
+                </div>
+              ) : null,
+            )
           )}
         </details>
       )}

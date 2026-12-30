@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
-import type { Room } from '../../types';
+import type { BenchConfig, Room } from '../../types';
 import { makeId } from '../../lib/id';
 import { addRooms, parseRoomsCsv, replaceRooms, roomsTemplateCsv, roomsToCsv } from '../../lib/roomsCsv';
 import { roomCapacity } from '../../lib/allocate';
@@ -35,17 +35,9 @@ export function RoomsStep() {
     update({ rooms: state.rooms.filter((r) => r.id !== room.id) });
   };
 
-  const setBench = (room: Room, benchCount: number | null, seatsPerBench: number | null) => {
-    if (!benchCount && !seatsPerBench) {
-      setRoom(room.id, { bench: null });
-      return;
-    }
-    setRoom(room.id, {
-      bench: {
-        benchCount: benchCount ?? room.bench?.benchCount ?? 0,
-        seatsPerBench: seatsPerBench ?? room.bench?.seatsPerBench ?? 0,
-      },
-    });
+  const setBench = (room: Room, patch: Partial<BenchConfig>) => {
+    const bench = { benchCount: 0, seatsPerBench: 0, ...room.bench, ...patch };
+    setRoom(room.id, { bench: bench.benchCount || bench.seatsPerBench || bench.columns ? bench : null });
   };
 
   const onUpload = async (file: File) => {
@@ -68,6 +60,7 @@ export function RoomsStep() {
       <h2>Rooms</h2>
       <p className="hint">
         One row per room. Fill in the benches only if you also want a plan of who sits on which bench.
+        Add the bench columns to have that plan drawn as a picture of the room.
       </p>
 
       <div className="stat-row">
@@ -128,6 +121,7 @@ export function RoomsStep() {
             <th>Building / Floor</th>
             <th>Benches</th>
             <th>Seats per bench</th>
+            <th title="How many columns the benches stand in, facing the board">Bench columns</th>
             <th>Available</th>
             <th />
           </tr>
@@ -155,7 +149,7 @@ export function RoomsStep() {
                   min={0}
                   value={r.bench?.benchCount || ''}
                   placeholder="—"
-                  onChange={(e) => setBench(r, parseInt(e.target.value, 10) || null, null)}
+                  onChange={(e) => setBench(r, { benchCount: parseInt(e.target.value, 10) || 0 })}
                 />
               </td>
               <td style={{ width: 120 }}>
@@ -164,7 +158,17 @@ export function RoomsStep() {
                   min={0}
                   value={r.bench?.seatsPerBench || ''}
                   placeholder="—"
-                  onChange={(e) => setBench(r, null, parseInt(e.target.value, 10) || null)}
+                  onChange={(e) => setBench(r, { seatsPerBench: parseInt(e.target.value, 10) || 0 })}
+                />
+              </td>
+              <td style={{ width: 120 }}>
+                <input
+                  type="number"
+                  min={0}
+                  aria-label={`Bench columns in room ${r.number}`}
+                  value={r.bench?.columns || ''}
+                  placeholder={r.bench ? '— (list)' : '—'}
+                  onChange={(e) => setBench(r, { columns: parseInt(e.target.value, 10) || undefined })}
                 />
               </td>
               <td style={{ width: 70, textAlign: 'center' }}>
