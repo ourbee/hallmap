@@ -114,7 +114,7 @@ export function ExportStep() {
       rooms: jsonModels.map((m) => ({
         roomNo: m.roomNumber,
         strength: m.total,
-        subjects: m.rollBlocks.map((b) => `${b.subjectCode} (${b.count})`),
+        subjects: m.subjects,
       })),
     };
     const jsonName = `seating-${arrangement.date.replace(/\//g, '-')}-${arrangement.session.toLowerCase()}-rooms.json`;
@@ -177,6 +177,9 @@ export function ExportStep() {
         )}
         {!arrangement.timeSlot && (
           <div className="alert warn">No exam time is set, so the sheets show only the session. You can add it in Arrange.</div>
+        )}
+        {models.length > 0 && !models[0].examName && (
+          <div className="alert warn">The name of the examination is missing, so the sheets do not show it. You can add it in Setup.</div>
         )}
         {failed && <div className="alert error">{failed}</div>}
 
@@ -302,7 +305,7 @@ function SheetPreview({ model: m }: { model: SheetModel }) {
               </tr>
               <tr>
                 <td className="lbl">Subject(s) &amp; Code(s)</td>
-                <td style={{ fontWeight: 700 }}>{m.subjectsSummary}</td>
+                <td style={{ fontWeight: 700 }}>{m.subjects.join(';  ')}</td>
               </tr>
               <tr>
                 <td className="lbl">Roll Numbers (subject-wise)</td>
@@ -310,7 +313,7 @@ function SheetPreview({ model: m }: { model: SheetModel }) {
                   {m.rollBlocks.map((b, i) => (
                     <div key={i} style={{ marginBottom: 8 }}>
                       <div style={{ fontWeight: 700 }}>
-                        {b.subjectCode} ({b.count})
+                        {b.label} ({b.count})
                       </div>
                       {b.lines.map((l, j) => (
                         <div key={j} className="roll-line">

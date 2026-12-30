@@ -1,9 +1,11 @@
 // Checks of the seating logic on made-up data. Run: npm test
 import assert from 'node:assert/strict';
 import type { Room, TopSheet } from '../src/types';
+import { emptyState } from '../src/types';
 import { allocateRooms, buildBenchPlan, moveRoom, withCurrentLabels } from '../src/lib/allocate';
+import { buildAllSheetModels, printedNames } from '../src/lib/exportModel';
 import { addRooms, parseRoomsCsv } from '../src/lib/roomsCsv';
-import { groupSessions, withoutRepeats } from '../src/lib/sessions';
+import { groupSessions, sessionId, withoutRepeats } from '../src/lib/sessions';
 import { checkSeating, validatePlans, validateRooms, validateSession } from '../src/lib/validate';
 
 let failed = 0;
@@ -114,6 +116,22 @@ test('a room cannot be listed twice unnoticed', () => {
   const merged = addRooms([{ ...rooms[0], id: 'old' }], [{ ...rooms[0], id: 'new', capacity: 50 }]);
   assert.deepEqual(merged.map((r) => [r.id, r.capacity]), [['old', 50]]);
   assert.equal(validateRooms([room('7', 10), room('7', 10)]).length, 1);
+});
+
+test('B.A. and B.Sc. sheets with one subject code are told apart in print', () => {
+  const exam = 'Semester - II Examination, 2024';
+  const sci = sheet('MECO', 1, { course: 'Four Year B.Sc.', examName: `Four Year B.Sc. ${exam}` });
+  const sheets = [sheet('MECO', 19, { course: 'Four Year B.A.', examName: `Four Year B.A. ${exam}` }), sci, sheet('MPHI', 4, { course: 'Three Year B.A.', examName: `Three Year B.A. ${exam}` })];
+  assert.deepEqual([...printedNames(sheets).values()], ['MECO B.A.', 'MECO B.Sc.', 'MPHI']);
+  assert.deepEqual([...printedNames([sheets[0], { ...sci, course: 'Three Year B.A.' }]).values()], ['MECO Four Year B.A.', 'MECO Three Year B.A.']);
+  const rooms = [room('1', 60)];
+  const arrangement = {
+    id: sessionId(sci), date: sci.date, session: sci.session, timeSlot: '', benchMode: 'sequential' as const, roomPlans: allocateRooms(rooms, sheets),
+  };
+  const state = { ...emptyState(), rooms, topSheets: sheets, arrangements: [arrangement] };
+  const [m] = buildAllSheetModels(state, arrangement, { display: 'full', copyType: 'notice', content: 'seating' });
+  assert.equal(m.examName, exam);
+  assert.deepEqual([...m.subjects].sort(), ['MECO B.A. (19)', 'MECO B.Sc. (1)', 'MPHI (4)']);
 });
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll tests passed');

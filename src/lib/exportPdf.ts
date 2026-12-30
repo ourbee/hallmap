@@ -56,7 +56,7 @@ function drawRow(doc: jsPDF, y: number, row: Row, height: number): void {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   const labelLines = doc.splitTextToSize(row.label, LABEL_W - 2 * PAD) as string[];
-  labelLines.forEach((l, i) => doc.text(l, x + PAD, y + PAD + 4 + i * 5));
+  labelLines.forEach((l, i) => doc.text(l, x + PAD, y + PAD + 0.65 * row.lineH + i * 5));
 
   row.lines.forEach((line, i) => {
     setFont(doc, line);
@@ -93,6 +93,7 @@ function placeRow(doc: jsPDF, y: number, row: Row): number {
 }
 
 function centred(doc: jsPDF, y: number, text: string, size: number, bold = false): number {
+  if (!text.trim()) return y;
   doc.setFont('helvetica', bold ? 'bold' : 'normal');
   doc.setFontSize(size);
   const wrapped = doc.splitTextToSize(text, PAGE_W - 2 * MARGIN) as string[];
@@ -107,15 +108,28 @@ function monoCharsPerLine(scale: number): number {
   return Math.floor((VALUE_W - 2 * PAD - 2) / charW);
 }
 
+// Subjects side by side, on as many lines as they need.
+function subjectLines(doc: jsPDF, subjects: string[], size: number): Line[] {
+  const width = VALUE_W - 2 * PAD;
+  setFont(doc, { text: '', bold: true, size });
+  const lines: string[] = [];
+  for (const s of subjects) {
+    const joined = lines.length ? `${lines[lines.length - 1]};  ${s}` : s;
+    if (lines.length && doc.getTextWidth(`${joined};`) <= width) lines[lines.length - 1] = joined;
+    else lines.push(s);
+  }
+  return lines.map((text, i) => ({ text: i < lines.length - 1 ? `${text};` : text, bold: true, size }));
+}
+
 // Table rows for the seating sheet at a given scale.
-function seatingRows(m: SheetModel, scale: number): Row[] {
+function seatingRows(doc: jsPDF, m: SheetModel, scale: number): Row[] {
   const lineH = BASE_LINE_H * scale;
   const size = BASE_FONT * scale;
   const maxChars = monoCharsPerLine(scale);
 
   const rolls: Line[] = [];
   for (const block of m.rollBlocks) {
-    rolls.push({ text: `${block.subjectCode} (${block.count})`, bold: true, size });
+    rolls.push({ text: `${block.label} (${block.count})`, bold: true, size });
     for (const l of rollLines(block.rolls, m.rollDisplay, maxChars)) {
       rolls.push({ text: l, mono: true, bold: true, size });
     }
@@ -125,7 +139,7 @@ function seatingRows(m: SheetModel, scale: number): Row[] {
     { label: 'Date & Day', lineH, lines: [{ text: m.dateDay, size }] },
     { label: 'Time', lineH, lines: [{ text: m.timeSlot || m.session, size }] },
     { label: 'Room No.', lineH, lines: [{ text: m.roomNoDisplay, bold: true, size: Math.max(size, 11) }] },
-    { label: 'Subject(s) & Code(s)', lineH, lines: [{ text: m.subjectsSummary, bold: true, size }] },
+    { label: 'Subject(s) & Code(s)', lineH, lines: subjectLines(doc, m.subjects, size) },
     { label: 'Roll Numbers (subject-wise)', lineH, lines: rolls },
     { label: 'Total Number of Students', lineH, lines: [{ text: String(m.total), bold: true, size: Math.max(size, 11) }] },
   ];
@@ -150,9 +164,9 @@ function renderSheet(doc: jsPDF, m: SheetModel): void {
     // Pick the largest scale whose whole table fits on this page; if even the
     // smallest overflows, keep the smallest and continue onto the next page.
     const available = PAGE_H - MARGIN - y;
-    let rows = seatingRows(m, FIT_SCALES[0]);
+    let rows = seatingRows(doc, m, FIT_SCALES[0]);
     for (const scale of FIT_SCALES) {
-      rows = seatingRows(m, scale);
+      rows = seatingRows(doc, m, scale);
       const total = rows.reduce((h, r) => h + rowHeight(r), 0);
       if (total <= available) break;
     }

@@ -73,11 +73,15 @@ function sheetChildren(m: SheetModel): (Paragraph | Table)[] {
       spacing: { after: 40 },
       children: [new TextRun({ text: m.centreName || 'Examination Centre', bold: true, font: FONT, size: 30 })],
     }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 40 },
-      children: [new TextRun({ text: m.centreAddress, font: FONT, size: 22 })],
-    }),
+    ...(m.centreAddress
+      ? [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 40 },
+            children: [new TextRun({ text: m.centreAddress, font: FONT, size: 22 })],
+          }),
+        ]
+      : []),
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 160 },
@@ -87,7 +91,7 @@ function sheetChildren(m: SheetModel): (Paragraph | Table)[] {
 
   const rollParagraphs: Paragraph[] = [];
   for (const block of m.rollBlocks) {
-    rollParagraphs.push(textPara(`${block.subjectCode} (${block.count})`, { bold: true, spacing: 40 }));
+    rollParagraphs.push(textPara(`${block.label} (${block.count})`, { bold: true, spacing: 40 }));
     for (const line of block.lines) rollParagraphs.push(rollPara(line));
   }
 
@@ -95,7 +99,7 @@ function sheetChildren(m: SheetModel): (Paragraph | Table)[] {
     simpleRow('Date & Day', m.dateDay),
     simpleRow('Time', m.timeSlot || m.session),
     simpleRow('Room No.', m.roomNoDisplay),
-    simpleRow('Subject(s) & Code(s)', m.subjectsSummary),
+    simpleRow('Subject(s) & Code(s)', m.subjects.join(';  ')),
     new TableRow({ children: [labelCell('Roll Numbers (subject-wise)'), valueCell(rollParagraphs)] }),
     simpleRow('Total Number of Students', String(m.total)),
   ];
@@ -134,7 +138,7 @@ function sheetChildren(m: SheetModel): (Paragraph | Table)[] {
         spacing: { after: 160 },
         children: [
           new TextRun({
-            text: `${m.dateDay}   •   ${m.timeSlot || m.session}   •   ${m.examName}`,
+            text: [m.dateDay, m.timeSlot || m.session, m.examName].filter(Boolean).join('   •   '),
             font: FONT,
             size: 20,
           }),

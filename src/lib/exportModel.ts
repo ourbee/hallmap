@@ -3,12 +3,13 @@
  * https://github.com/ourbee
  */
 
-import type { AppState, Arrangement, BenchPlan, CopyType, ExportContent, RollDisplay, Room, RoomPlan } from '../types';
-import { buildBenchPlan, withCurrentLabels } from './allocate';
+import type { AppState, Arrangement, BenchPlan, CopyType, ExportContent, RollDisplay, Room, RoomPlan, TopSheet } from '../types';
+import { buildBenchPlan, sheetLabel, withCurrentLabels } from './allocate';
 import { rollLines } from './rollFormat';
+import { sessionId } from './sessions';
 
 export interface RollBlock {
-  subjectCode: string;
+  label: string; // subject code, with the course added when two sheets share it
   count: number;
   lines: string[];
   // Raw rolls kept so a renderer can re-pack lines at a different width
@@ -27,7 +28,7 @@ export interface SheetModel {
   // What the "Room No." row prints — notice copies add the building/floor,
   // e.g. "101 (Ground Floor)", for students new to the centre.
   roomNoDisplay: string;
-  subjectsSummary: string; // e.g. "MPLS (18); MSOC (4);"
+  subjects: string[]; // e.g. ["MPLS (18)", "MSOC (4)"]
   rollDisplay: RollDisplay;
   rollBlocks: RollBlock[];
   total: number;
@@ -54,6 +55,38 @@ export function dayOfDate(ddmmyyyy: string): string {
   return Number.isNaN(d.getTime()) ? '' : WEEKDAYS[d.getDay()];
 }
 
+// The same code can come on two top sheets in one session (B.A. and B.Sc.
+// Economics are both MECO). What sets them apart is printed after the code.
+export function printedNames(sheets: TopSheet[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const s of sheets) {
+    const code = sheetLabel(s);
+    const same = sheets.filter((x) => sheetLabel(x) === code);
+    const tellsApart = (of: (x: TopSheet) => string) => same.every(of) && new Set(same.map(of)).size === same.length;
+    let extra = '';
+    if (same.length > 1 && tellsApart((x) => x.course)) {
+      const words = same.map((x) => x.course.split(/\s+/));
+      let shared = 0;
+      while (words.every((w) => w.length > shared + 1 && w[shared] === words[0][shared])) shared++;
+      extra = s.course.split(/\s+/).slice(shared).join(' ');
+    } else if (same.length > 1 && tellsApart((x) => x.paper)) extra = s.paper;
+    names.set(s.id, extra ? `${code} ${extra}` : code);
+  }
+  return names;
+}
+
+// The name typed in Setup, or else the one the session's top sheets agree on
+// (without the course, when B.A. and B.Sc. sit together).
+export function printedExamName(state: AppState, sheets: TopSheet[]): string {
+  if (state.exam.name.trim()) return state.exam.name + (state.exam.scheme ? ` (${state.exam.scheme})` : '');
+  const full = new Set(sheets.map((s) => s.examName.trim()));
+  if (full.size === 1) return [...full][0];
+  const plain = new Set(
+    sheets.map((s) => (s.course && s.examName.startsWith(s.course) ? s.examName.slice(s.course.length) : s.examName).trim()),
+  );
+  return plain.size === 1 ? [...plain][0] : '';
+}
+
 export function buildSheetModel(
   state: AppState,
   arrangement: Arrangement,
@@ -62,28 +95,28 @@ export function buildSheetModel(
   opts: SheetOptions,
 ): SheetModel {
   const day = dayOfDate(arrangement.date);
-  const subjectsSummary = plan.groups.map((g) => `${g.subjectCode} (${g.rolls.length})`).join(';  ') + (plan.groups.length ? ';' : '');
+  const sheets = state.topSheets.filter((s) => sessionId(s) === arrangement.id);
+  const names = printedNames(sheets);
   const rollBlocks: RollBlock[] = plan.groups.map((g) => ({
-    subjectCode: g.subjectCode,
+    label: names.get(g.topSheetId) ?? g.subjectCode,
     count: g.rolls.length,
     lines: rollLines(g.rolls, opts.display, MAX_LINE_CHARS),
     rolls: g.rolls,
   }));
   const total = plan.groups.reduce((n, g) => n + g.rolls.length, 0);
-  const examName = state.exam.name + (state.exam.scheme ? ` (${state.exam.scheme})` : '');
   const timeSlot = [arrangement.session, arrangement.timeSlot].filter(Boolean).join(', ');
 
   return {
     centreName: state.centre.name,
     centreAddress: state.centre.address,
-    examName,
+    examName: printedExamName(state, sheets),
     dateDay: day ? `${arrangement.date} (${day})` : arrangement.date,
     timeSlot,
     session: arrangement.session,
     roomNumber: room.number,
     roomNoDisplay:
       opts.copyType === 'notice' && room.building.trim() ? `${room.number} (${room.building.trim()})` : room.number,
-    subjectsSummary,
+    subjects: rollBlocks.map((b) => `${b.label} (${b.count})`),
     rollDisplay: opts.display,
     rollBlocks,
     total,
